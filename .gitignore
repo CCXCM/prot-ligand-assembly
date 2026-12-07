@@ -1,0 +1,13 @@
+.dev/
+.research/
+.claude/
+.agents/
+out/
+bin/
+build/
+dist/
+docs/
+*.stl
+*.wrl
+*.json
+.env
