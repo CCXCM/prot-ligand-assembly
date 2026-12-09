@@ -210,6 +210,13 @@
         <p class="hint" id="pick-hint">“在切面上点选”会在 A、B 两半各放一颗相对的磁铁；“在表面点选”会在点到的受体或配体表面嵌入一颗磁铁。</p>
       </div>
       <div class="group">
+        <h3>磁铁孔</h3>
+        <div class="row"><label for="r-hd">孔深</label><input type="range" id="r-hd" min="0.5" max="8" step="0.1"><output id="o-hd"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-hg">孔壁间隙</label><input type="range" id="r-hg" min="0" max="0.6" step="0.01"><output id="o-hg"></output><span class="unit">mm</span></div>
+        <div class="row"><label class="check"><input type="checkbox" id="c-holes" checked>导出 A / B 半时打孔</label></div>
+        <p class="hint" id="hole-hint"></p>
+      </div>
+      <div class="group">
         <h3>清单 <span class="count" id="mag-count">0</span></h3>
         <div id="mag-list" class="mag-list"></div>
         <p class="hint" id="mag-rule"></p>
@@ -232,7 +239,9 @@
       <div class="group">
         <h3>导出</h3>
         <div class="btnrow" style="margin-top:0"><button id="b-stl-rec">受体 STL</button><button id="b-stl-lig">配体 STL</button><button id="b-config2">磁铁位置</button></div>
-        <p class="hint">导出的是当前配合调整后的网格，单位 mm，可直接拖进切片软件；受体和配体在同一坐标系。“磁铁位置”JSON 里的 <b>center_mm</b> 可用来在切片软件里打孔（负体积）。</p>
+        <div class="btnrow"><button id="b-stl-a">A 半 STL</button><button id="b-stl-b">B 半 STL</button></div>
+        <div class="row" style="margin-top:8px"><label class="check"><input type="checkbox" id="c-facedown" checked>切面朝下导出（切面贴床、水平居中）</label></div>
+        <p class="hint">导出的是当前配合调整后的网格，单位 mm，可直接拖进切片软件；受体和配体在同一坐标系。A / B 半按“拆分”页的切面切开并封好切面（需先启用拆分），切面上的磁铁孔按“磁铁”页的孔深和间隙挖好。不勾选“切面朝下”时两半与整体在同一坐标系。</p>
       </div>
     </section>
   </aside>
