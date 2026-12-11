@@ -165,9 +165,17 @@ def test_prepare_returns_summary_and_blob(server, meshes):
     assert payload['blob'].startswith('/api/blob/')
     summary = payload['summary']
     assert set(summary) == {'receptor', 'ligand', 'alignment_found',
-                            'min_clearance', 'split_presets'}
+                            'min_clearance', 'split_presets', 'ligands'}
     assert_part_summary(summary['receptor'], '6W63')
     assert_part_summary(summary['ligand'], 'X77')
+    assert len(summary['ligands']) == 1
+    entry = summary['ligands'][0]
+    assert set(entry) == {'name', 'role', 'nVerts', 'nTris', 'size',
+                          'alignment_found', 'min_clearance'}
+    assert entry['name'] == 'X77'
+    assert entry['role'] == ''
+    assert isinstance(entry['alignment_found'], bool)
+    assert isinstance(entry['min_clearance'], float)
     assert summary['receptor']['nVerts'] == 42
     assert summary['receptor']['nTris'] == 80
     assert isinstance(summary['alignment_found'], bool)
@@ -185,6 +193,52 @@ def test_prepare_returns_summary_and_blob(server, meshes):
     assert bundle.meta['format'] == 'asm1'
 
 
+def test_prepare_with_ligands_array(server, meshes, tmp_path):
+    receptor_path, ligand_path = meshes
+    _, receptor = upload(server, receptor_path, 'receptor.stl')
+    _, first = upload(server, ligand_path, 'first.stl')
+    second_path = tmp_path / 'second.stl'
+    second_vertices, second_faces = icosphere(0.7, 1, center=(0.2, 0.4, 0.1))
+    write_stl(str(second_path), second_vertices, second_faces)
+    _, second = upload(server, second_path, 'second.stl')
+
+    request = {
+        'receptor': receptor['id'],
+        'ligands': [
+            {'file': first['id'], 'name': 'A', 'role': 'drug', 'licorice': None},
+            {'file': second['id'], 'name': 'B', 'role': 'cofactor'},
+        ],
+        'receptor_name': 'REC',
+        'units': 'angstrom',
+        'h': 1.0,
+        'clearance': 0.2,
+    }
+    status, _, body = call(server, 'POST', '/api/prepare',
+                           json.dumps(request).encode('utf-8'),
+                           {'Content-Type': 'application/json'})
+    assert status == 200
+    payload = json.loads(body)
+    assert payload['ok'] is True
+    summary = payload['summary']
+    assert [entry['name'] for entry in summary['ligands']] == ['A', 'B']
+    assert [entry['role'] for entry in summary['ligands']] == ['drug', 'cofactor']
+    assert summary['ligand']['name'] == 'A'
+    for entry in summary['ligands']:
+        assert isinstance(entry['nVerts'], int)
+        assert isinstance(entry['nTris'], int)
+        assert isinstance(entry['size'], list) and len(entry['size']) == 3
+        assert isinstance(entry['alignment_found'], bool)
+        assert isinstance(entry['min_clearance'], float)
+
+    status, headers, blob = call(server, 'GET', payload['blob'])
+    assert status == 200
+    assert headers['Content-Type'] == 'application/octet-stream'
+    meta = read_bundle(blob).meta
+    assert [entry['name'] for entry in meta['ligands']] == ['A', 'B']
+    assert [entry['role'] for entry in meta['ligands']] == ['drug', 'cofactor']
+    assert meta['ligand']['name'] == 'A'
+
+
 def test_prepare_unknown_upload_id_is_ok_false(server, meshes):
     receptor_path, ligand_path = meshes
     _, receptor = upload(server, receptor_path, 'receptor.stl')
@@ -198,6 +252,17 @@ def test_prepare_unknown_upload_id_is_ok_false(server, meshes):
     payload = json.loads(body)
     assert payload['ok'] is False
     assert isinstance(payload['error'], str) and payload['error']
+    assert 'blob' not in payload
+
+    request = {'receptor': receptor['id'],
+               'ligands': [{'file': ligand['id']},
+                           {'file': '0' * 16}]}
+    status, _, body = call(server, 'POST', '/api/prepare',
+                           json.dumps(request).encode('utf-8'),
+                           {'Content-Type': 'application/json'})
+    assert status == 200
+    payload = json.loads(body)
+    assert payload['ok'] is False
     assert 'blob' not in payload
 
     # A malformed id is treated as not uploaded, still HTTP 200 ok=false.

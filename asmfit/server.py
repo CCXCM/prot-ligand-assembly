@@ -68,13 +68,37 @@ def _part_summary(part: dict) -> dict:
     }
 
 
-def _summary(meta: dict) -> dict:
+def _ligand_summary(part: dict, alignment: dict, fit: dict, role: str) -> dict:
+    return {
+        'name': str(part.get('name', '')),
+        'role': str(role or ''),
+        'nVerts': int(part['nVerts']),
+        'nTris': int(part['nTris']),
+        'size': [float(value) for value in part['size']],
+        'alignment_found': bool(alignment['found']),
+        'min_clearance': float(fit['ligand_min_clearance']),
+    }
+
+
+def _summary(meta: dict, roles=None) -> dict:
+    parts = meta.get('ligands')
+    if parts:
+        entries = [{'part': part, 'alignment': part['alignment'], 'fit': part['fit'],
+                    'role': part.get('role', '')} for part in parts]
+    else:
+        entries = [{'part': meta['ligand'], 'alignment': meta['alignment'],
+                    'fit': meta['fit'],
+                    'role': (roles[0] if roles else '') or ''}]
+    ligands = [_ligand_summary(entry['part'], entry['alignment'], entry['fit'],
+                               entry['role']) for entry in entries]
+    first = entries[0]
     return {
         'receptor': _part_summary(meta['receptor']),
-        'ligand': _part_summary(meta['ligand']),
-        'alignment_found': bool(meta['alignment']['found']),
-        'min_clearance': float(meta['fit']['ligand_min_clearance']),
+        'ligand': _part_summary(first['part']),
+        'alignment_found': bool(first['alignment']['found']),
+        'min_clearance': float(first['fit']['ligand_min_clearance']),
         'split_presets': int(len(meta.get('split_presets') or [])),
+        'ligands': ligands,
     }
 
 
@@ -319,50 +343,105 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, {'ok': False, 'error': message})
 
         receptor_id = payload.get('receptor')
-        ligand_id = payload.get('ligand')
         if not isinstance(receptor_id, str) or not ID_PATTERN.fullmatch(receptor_id):
             fail('invalid or missing receptor upload id')
             return
-        if not isinstance(ligand_id, str) or not ID_PATTERN.fullmatch(ligand_id):
-            fail('invalid or missing ligand upload id')
+
+        specs = payload.get('ligands')
+        if specs is not None and not isinstance(specs, list):
+            fail('ligands must be a list')
             return
-        licorice_id = payload.get('licorice')
-        if licorice_id == '':
-            licorice_id = None
-        if licorice_id is not None and (
-                not isinstance(licorice_id, str) or not ID_PATTERN.fullmatch(licorice_id)):
-            fail('invalid licorice upload id')
-            return
+        requests = []
+        if specs:
+            for index, spec in enumerate(specs):
+                if not isinstance(spec, dict):
+                    fail(f'ligand {index + 1} must be an object')
+                    return
+                ligand_file = spec.get('file')
+                if not isinstance(ligand_file, str) or not ID_PATTERN.fullmatch(ligand_file):
+                    fail(f'invalid or missing upload id for ligand {index + 1}')
+                    return
+                name = spec.get('name')
+                if name == '':
+                    name = None
+                if name is not None and not isinstance(name, str):
+                    fail(f'ligand {index + 1} name must be a string or null')
+                    return
+                role = spec.get('role')
+                if role is None:
+                    role = ''
+                if not isinstance(role, str):
+                    fail(f'ligand {index + 1} role must be a string or null')
+                    return
+                licorice_id = spec.get('licorice')
+                if licorice_id == '':
+                    licorice_id = None
+                if licorice_id is not None and (
+                        not isinstance(licorice_id, str)
+                        or not ID_PATTERN.fullmatch(licorice_id)):
+                    fail(f'invalid licorice upload id for ligand {index + 1}')
+                    return
+                requests.append({'id': ligand_file, 'name': name, 'role': role,
+                                 'licorice': licorice_id})
+        else:
+            ligand_id = payload.get('ligand')
+            if not isinstance(ligand_id, str) or not ID_PATTERN.fullmatch(ligand_id):
+                fail('invalid or missing ligand upload id')
+                return
+            name = payload.get('ligand_name')
+            if name == '':
+                name = None
+            if name is not None and not isinstance(name, str):
+                fail('ligand_name must be a string or null')
+                return
+            licorice_id = payload.get('licorice')
+            if licorice_id == '':
+                licorice_id = None
+            if licorice_id is not None and (
+                    not isinstance(licorice_id, str) or not ID_PATTERN.fullmatch(licorice_id)):
+                fail('invalid licorice upload id')
+                return
+            requests.append({'id': ligand_id, 'name': name, 'role': '',
+                             'licorice': licorice_id})
+
         with state.lock:
             receptor = state.uploads.get(receptor_id)
-            ligand = state.uploads.get(ligand_id)
-            licorice = state.uploads.get(licorice_id) if licorice_id else None
+            records = [(state.uploads.get(request['id']),
+                        state.uploads.get(request['licorice']) if request['licorice'] else None)
+                       for request in requests]
         if receptor is None:
             fail(f'unknown receptor upload id {receptor_id}')
             return
-        if ligand is None:
-            fail(f'unknown ligand upload id {ligand_id}')
-            return
-        if licorice_id and licorice is None:
-            fail(f'unknown licorice upload id {licorice_id}')
-            return
+        for index, (request, (record, licorice)) in enumerate(zip(requests, records)):
+            if record is None:
+                fail(f'unknown upload id {request["id"]} for ligand {index + 1}')
+                return
+            if request['licorice'] and licorice is None:
+                fail(f'unknown licorice upload id {request["licorice"]} '
+                     f'for ligand {index + 1}')
+                return
 
         receptor_name = payload.get('receptor_name')
-        ligand_name = payload.get('ligand_name')
         if receptor_name == '':
             receptor_name = None
-        if ligand_name == '':
-            ligand_name = None
         if receptor_name is not None and not isinstance(receptor_name, str):
             fail('receptor_name must be a string or null')
             return
-        if ligand_name is not None and not isinstance(ligand_name, str):
-            fail('ligand_name must be a string or null')
-            return
         if receptor_name is None:
             receptor_name = _default_part_name(receptor)
-        if ligand_name is None:
-            ligand_name = _default_part_name(ligand)
+
+        ligand_names = []
+        ligand_roles = []
+        ligand_paths = []
+        licorice_paths = []
+        for request, (record, licorice) in zip(requests, records):
+            name = request['name']
+            if name is None:
+                name = _default_part_name(record)
+            ligand_names.append(name)
+            ligand_roles.append(request['role'])
+            ligand_paths.append(record['path'])
+            licorice_paths.append(licorice['path'] if licorice is not None else None)
 
         units = payload.get('units')
         if units is None:
@@ -376,11 +455,12 @@ class _Handler(BaseHTTPRequestHandler):
 
         try:
             blob = prepare(
-                receptor['path'], ligand['path'],
-                licorice=licorice['path'] if licorice is not None else None,
-                receptor_name=receptor_name, ligand_name=ligand_name,
+                receptor['path'], ligand_paths,
+                licorice=licorice_paths,
+                receptor_name=receptor_name,
+                ligand_names=ligand_names, ligand_roles=ligand_roles,
                 units=units, h=h, clearance=clearance)
-            summary = _summary(bundle_module.read_bundle(blob).meta)
+            summary = _summary(bundle_module.read_bundle(blob).meta, ligand_roles)
         except Exception as exc:
             fail(str(exc).strip() or type(exc).__name__)
             return

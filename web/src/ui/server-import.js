@@ -1,11 +1,11 @@
-// Server mode: upload receptor / ligand / licorice files, ask the local server to prepare a bundle,
-// then load it through the normal loadBundle() path. Only initialised when window.__ASM_SERVER__ is set.
+// Server mode: upload a receptor and one or more ligands (each with an optional stick model), ask the local
+// server to prepare a bundle, then load it through the normal loadBundle() path. Only initialised when
+// window.__ASM_SERVER__ is set.
 import { $, flash } from './dom.js';
 import { loadBundle } from './loader.js';
 
 const STATUS = {
   receptor: '正在上传受体模型…',
-  ligand: '正在上传配体模型…',
   licorice: '正在上传配体骨架…',
   prepare: '正在预处理（模型较大时可能需要 1–2 分钟）…',
   load: '正在载入…',
@@ -62,54 +62,73 @@ function nameOrNull(value) {
   return text ? text : null;
 }
 
+// one block of inputs per ligand; the first block keeps the ids the single-ligand form had
+function addLigandRow() {
+  const rows = $('#lig-rows'), row = document.createElement('div'), first = !rows.children.length;
+  row.className = 'lig-form';
+  row.innerHTML = '<div class="row"><label>配体模型</label><input type="file" class="f-lig-model"' + (first ? ' id="f-lig-model"' : '') + ' required></div>' +
+    '<div class="row"><label>名称 / 角色</label><input type="text" class="in-lig-name"' + (first ? ' id="in-lig-name"' : '') + ' placeholder="名称"><input type="text" class="in-lig-role" placeholder="角色（如 辅因子）"></div>' +
+    '<div class="row"><label>配体骨架</label><input type="file" class="f-licorice"' + (first ? ' id="f-licorice"' : '') + '><button type="button" class="b-del-lig danger">删除</button></div>';
+  rows.appendChild(row);
+  const n = rows.children.length;
+  for (const r of rows.children) {
+    r.querySelector('.b-del-lig').hidden = n < 2;
+    r.querySelector('label').textContent = n > 1 ? '配体 ' + (Array.prototype.indexOf.call(rows.children, r) + 1) : '配体模型';
+  }
+}
+
 async function prepare(ev) {
   ev.preventDefault();
   const button = $('#b-server-prepare');
   if (button.disabled) return;
   const receptorFile = $('#f-rec-model').files[0];
-  const ligandFile = $('#f-lig-model').files[0];
-  const licoriceFile = $('#f-licorice').files[0];
-  if (!receptorFile || !ligandFile) {
-    setStatus('请选择受体和配体模型文件', 'err');
+  const rows = Array.from($('#lig-rows').children).map((r) => ({
+    file: r.querySelector('.f-lig-model').files[0],
+    licorice: r.querySelector('.f-licorice').files[0] || null,
+    name: nameOrNull(r.querySelector('.in-lig-name').value),
+    role: nameOrNull(r.querySelector('.in-lig-role').value),
+  }));
+  if (!receptorFile || rows.some((r) => !r.file)) {
+    setStatus('请选择受体模型和每个配体的模型文件', 'err');
     return;
   }
   button.disabled = true;
   try {
     setStatus(STATUS.receptor, 'busy');
     const receptor = await upload(receptorFile);
-    setStatus(STATUS.ligand, 'busy');
-    const ligand = await upload(ligandFile);
-    let licorice = null;
-    if (licoriceFile) {
-      setStatus(STATUS.licorice, 'busy');
-      licorice = await upload(licoriceFile);
+    const ligands = [];
+    for (let i = 0; i < rows.length; i++) {
+      setStatus('正在上传配体 ' + (rows.length > 1 ? i + 1 : '') + ' 模型…', 'busy');
+      const file = await upload(rows[i].file);
+      let licorice = null;
+      if (rows[i].licorice) {
+        setStatus(STATUS.licorice, 'busy');
+        licorice = await upload(rows[i].licorice);
+      }
+      ligands.push({ file, name: rows[i].name, role: rows[i].role, licorice });
     }
     setStatus(STATUS.prepare, 'busy');
-    const payload = {
-      receptor,
-      ligand,
-      licorice,
-      receptor_name: nameOrNull($('#in-rec-name').value),
-      ligand_name: nameOrNull($('#in-lig-name').value),
-      units: $('#s-units').value || 'auto',
-      h: 0.5,
-      clearance: 0.2,
-    };
     const data = await fetchJson('/api/prepare', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        receptor,
+        ligands,
+        receptor_name: nameOrNull($('#in-rec-name').value),
+        units: $('#s-units').value || 'auto',
+        h: 0.5,
+        clearance: 0.2,
+      }),
     });
     if (!data || data.ok !== true) throw new Error(data && data.error ? String(data.error) : '服务器预处理失败');
     if (typeof data.blob !== 'string' || !data.blob) throw new Error('服务器没有返回模型数据地址');
     setStatus(STATUS.load, 'busy');
-    const buffer = await fetchBlob(data.blob);
-    const meta = await loadBundle(buffer);
-    let text = '已载入：' + meta.receptor.name + ' / ' + meta.ligand.name +
-      '（受体 ' + meta.receptor.nVerts + ' 个顶点，配体 ' + meta.ligand.nVerts + ' 个顶点）';
-    if (data.summary && data.summary.alignment_found === false) {
-      text += '\n受体文件中没有找到配体拷贝，配体按原坐标放置，请用“配体位姿”滑块调整';
-    }
+    const meta = await loadBundle(await fetchBlob(data.blob));
+    const ligs = meta.ligands, placed = (data.summary && data.summary.ligands) || [];
+    let text = '已载入：' + meta.receptor.name + ' / ' + ligs.map((l) => l.name).join('、') +
+      '\n受体 ' + meta.receptor.nVerts + ' 个顶点；' + ligs.map((l) => l.name + ' ' + l.nVerts + ' 个顶点').join('，');
+    const loose = ligs.filter((l, k) => placed[k] && placed[k].alignment_found === false).map((l) => l.name);
+    if (loose.length) text += '\n受体文件中没有找到' + loose.join('、') + '的拷贝，按原坐标放置，请用“配体位姿”滑块调整';
     setStatus(text, 'ok');
   } catch (err) {
     console.warn(err);
@@ -128,6 +147,18 @@ export function initServerImport() {
   $('#b-blob').hidden = true;
   $('#blob-import').hidden = true;
   block.hidden = false;
+  addLigandRow();
+  $('#b-add-lig').addEventListener('click', addLigandRow);
+  $('#lig-rows').addEventListener('click', (e) => {
+    const b = e.target.closest('.b-del-lig');
+    if (!b || $('#lig-rows').children.length < 2) return;
+    b.closest('.lig-form').remove();
+    const n = $('#lig-rows').children.length;
+    for (const r of $('#lig-rows').children) {
+      r.querySelector('.b-del-lig').hidden = n < 2;
+      r.querySelector('label').textContent = n > 1 ? '配体 ' + (Array.prototype.indexOf.call($('#lig-rows').children, r) + 1) : '配体模型';
+    }
+  });
   form.addEventListener('submit', prepare);
   // If the build has no embedded model, point the overlay at this form instead of the .blob button.
   const fatal = $('#fatal');

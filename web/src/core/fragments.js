@@ -48,21 +48,24 @@ export function halfFragments(side) {
     }
   }
 
-  // signed volume of every component (closed and outward-oriented -> positive)
-  const slot = new Map(), vol = [], open = [], comp = new Int32Array(nT);
+  // signed volume of every component (closed and outward-oriented -> positive) and how many of its
+  // triangles belong to the receptor surface rather than to the cut face
+  const slot = new Map(), vol = [], open = [], shell = [], comp = new Int32Array(nT);
   for (let t = 0; t < nT; t++) {
     const r = find(t);
     let s = slot.get(r);
-    if (s === undefined) { s = vol.length; slot.set(r, s); vol.push(0); open.push(0); }
+    if (s === undefined) { s = vol.length; slot.set(r, s); vol.push(0); open.push(0); shell.push(0); }
     comp[t] = s;
     const o = 9 * t;
     vol[s] += (tris[o] * (tris[o + 4] * tris[o + 8] - tris[o + 5] * tris[o + 7]) + tris[o + 1] * (tris[o + 5] * tris[o + 6] - tris[o + 3] * tris[o + 8]) + tris[o + 2] * (tris[o + 3] * tris[o + 7] - tris[o + 4] * tris[o + 6])) / 6;
+    if (Math.abs(tris[o] * n.x + tris[o + 1] * n.y + tris[o + 2] * n.z - d) > 1e-6) shell[s]++;
   }
   for (const e of edges.values()) if (e[1] % 2) open[comp[e[0]]]++;
 
-  // a component with open edges is a stray cap triangle, not a piece of the solid
+  // A component made only of cut-face triangles and not closed is a stray cap triangle, not a piece of the
+  // solid. Open edges elsewhere (the receptor mesh itself may have a few) do not disqualify a piece.
   const k = Math.pow(S.scale, 3), vols = [];
-  for (let s = 0; s < vol.length; s++) if (!open[s] && vol[s] * k >= NOISE) vols.push(vol[s] * k);
+  for (let s = 0; s < vol.length; s++) if (vol[s] * k >= NOISE && (!open[s] || shell[s] > 0)) vols.push(vol[s] * k);
   vols.sort((a, b) => b - a);
   const total = vols.reduce((a, b) => a + b, 0), loose = vols.slice(1);
   const frags = loose.filter((v) => v > FRAG_MIN).length, specks = loose.length - frags;

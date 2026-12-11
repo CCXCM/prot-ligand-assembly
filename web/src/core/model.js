@@ -4,7 +4,7 @@ import { hooks, scene, setModelCtx } from './ctx.js';
 import { SDF } from './sdf.js';
 import { decodeBundle } from './bundle.js';
 import { setSplitNormal } from './split.js';
-import { buildReceptor, buildLigand, buildSkel, buildCavity, disposeParts } from '../scene/parts.js';
+import { buildReceptor, buildLigands, buildCavity, disposeParts } from '../scene/parts.js';
 import { resetView } from '../scene/renderer.js';
 import { refreshBed } from '../scene/bed.js';
 
@@ -18,14 +18,14 @@ function insideSamples(s) {
 }
 
 // Drop the objects that belong to the previous model, then put S back to its defaults.
-function clearSession() {
+function clearSession(nLigands) {
   for (const m of S.magnets) if (m.group) scene.remove(m.group);
   for (const im of S.imports) {
     if (!im.obj) continue;
     scene.remove(im.obj);
     im.obj.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   }
-  resetState();
+  resetState(nLigands);
   hooks.sessionReset();
   hooks.syncPickUi();
 }
@@ -33,13 +33,11 @@ function clearSession() {
 // Replace the model and rebuild every scene object that depends on it.
 export function setModel(meta, sec) {
   disposeParts();
-  clearSession();
+  clearSession(meta.ligands.length);
   const sdfr = new SDF(sec[meta.sdf.receptor.section], meta.sdf.receptor);
-  const sdfl = new SDF(sec[meta.sdf.ligand.section], meta.sdf.ligand);
-  setModelCtx(meta, sdfr, sdfl, insideSamples(sdfr));
+  setModelCtx(meta, sdfr, insideSamples(sdfr));
   buildReceptor(sec);
-  buildLigand(sec);
-  buildSkel();
+  buildLigands(sec);
   buildCavity(sec);
   refreshBed(true);
   if (meta.split_presets && meta.split_presets[0]) setSplitNormal(V3(...meta.split_presets[0].n));

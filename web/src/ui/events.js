@@ -9,9 +9,9 @@ import { applyImport, markImportsDirty } from './imports.js';
 import { removeMagnet } from '../core/magnets.js';
 import { paintMagnet } from '../scene/magnets.js';
 import { applyPrinter } from './panels.js';
-import { refresh } from './refresh.js';
+import { refresh, selectLigand } from './refresh.js';
 import { pickAt, setPick } from './picking.js';
-import { exportSTL, exportHalf } from './export.js';
+import { exportHalf, exportLigand, exportLigands, exportReceptor } from './export.js';
 import { exportConfig, loadConfigFile } from './config.js';
 import { screenshot } from './screenshot.js';
 import { togglePlay } from './play.js';
@@ -23,11 +23,12 @@ export function initUI() {
   const on = (id, ev, fn) => $('#' + id).addEventListener(ev, fn);
   const rng = (id, fn) => on(id, 'input', (e) => { fn(parseFloat(e.target.value)); refresh(); });
   const chk = (id, fn) => on(id, 'change', (e) => { fn(e.target.checked); refresh(); });
+  const sel = () => S.ligands[S.sel];               // the ligand the fit and pose sliders act on
   rng('r-scale', (v) => { S.scale = v; });
   rng('r-target', (v) => { S.target = v; });
   rng('r-poff', (v) => { S.pocketOffset = v; });
-  rng('r-loff', (v) => { S.ligOffset = v; });
-  rng('r-lscl', (v) => { S.ligScale = v; });
+  rng('r-loff', (v) => { sel().offset = v; });
+  rng('r-lscl', (v) => { sel().scale = v; });
   rng('r-rec-op', (v) => { S.recOpacity = v; });
   rng('r-lig-op', (v) => { S.ligOpacity = v; });
   rng('r-stick', (v) => { S.stick = v; buildSkel(); });
@@ -43,7 +44,6 @@ export function initUI() {
   chk('c-holes', (v) => { S.holes = v; });
   chk('c-facedown', (v) => { S.faceDown = v; });
   chk('c-rec', (v) => { S.showRec = v; });
-  chk('c-lig', (v) => { S.showLig = v; });
   chk('c-skel', (v) => { S.showSkel = v; });
   chk('c-cav', (v) => { S.showCav = v; });
   chk('c-mag', (v) => { S.showMag = v; });
@@ -55,15 +55,28 @@ export function initUI() {
   chk('c-showa', (v) => { S.split.on = true; S.split.showA = v; });
   chk('c-showb', (v) => { S.split.on = true; S.split.showB = v; });
 
+  // ligand list (left panel), ligand chips and the ligand table all select a ligand
+  $('#lig-list').addEventListener('click', (e) => {
+    if (e.target.closest('.check')) return;
+    const row = e.target.closest('.lig-row');
+    if (row) selectLigand(+row.dataset.k);
+  });
+  $('#lig-list').addEventListener('change', (e) => {
+    const row = e.target.closest('.lig-row');
+    if (row && e.target.dataset.act === 'vis') { S.showLig[+row.dataset.k] = e.target.checked; refresh(); }
+  });
+  $('#lig-chips').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) selectLigand(+b.dataset.k); });
+  $('#lig-body').addEventListener('click', (e) => { const r = e.target.closest('tr'); if (r && r.dataset.k) selectLigand(+r.dataset.k); });
+
   on('b-auto-pocket', 'click', () => solveFit('pocket'));
   on('b-auto-half', 'click', () => solveFit('half'));
   on('b-auto-lig', 'click', () => solveFit('lig'));
-  on('b-fit-reset', 'click', () => { S.ligScale = 1; S.ligOffset = 0; S.pocketOffset = 0; refresh(); });
+  on('b-fit-reset', 'click', () => { for (const st of S.ligands) { st.scale = 1; st.offset = 0; } S.pocketOffset = 0; refresh(); });
   for (let i = 0; i < 3; i++) {
-    rng('r-p' + 'xyz'[i], (v) => { S.pose.t[i] = v; });
-    rng('r-pr' + 'xyz'[i], (v) => { S.pose.r[i] = v; });
+    rng('r-p' + 'xyz'[i], (v) => { sel().pose.t[i] = v; });
+    rng('r-pr' + 'xyz'[i], (v) => { sel().pose.r[i] = v; });
   }
-  on('b-pose-reset', 'click', () => { S.pose.t = [0, 0, 0]; S.pose.r = [0, 0, 0]; refresh(); });
+  on('b-pose-reset', 'click', () => { sel().pose = { t: [0, 0, 0], r: [0, 0, 0] }; refresh(); });
 
   $('#split-presets').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -73,14 +86,16 @@ export function initUI() {
       const r = searchSplit();
       if (!r) { flash('没找到合适的切面'); return; }
       setSplitNormal(V3(r.nx, r.ny, r.nz));
-      S.split.off = 0; S.split.on = true;
-      flash(r.feasible ? '已找到可无碰撞装入的切面（A 半占 ' + num(r.frac * 100, 0) + '%）' : '没有完全无碰撞的方向，已取最接近的一个');
+      S.split.off = 0; S.split.anchor = null; S.split.on = true;
+      const other = r.blocked ? '，另有 ' + r.blocked + ' 个配体装不进' : '';
+      flash(r.feasible ? '已找到可无碰撞装入的切面（A 半占 ' + num(r.frac * 100, 0) + '%' + other + '）' : '没有完全无碰撞的方向，已取最接近的一个' + other);
     } else if (p === 'flip') {
-      S.split.az = ((S.split.az + 540) % 360) - 180; S.split.el = -S.split.el;
+      // reverse the normal: the same plane seen from the other side, A and B swap
+      S.split.az = S.split.az > 0 ? S.split.az - 180 : S.split.az + 180; S.split.el = -S.split.el; S.split.off = -S.split.off;
     } else {
       const n = p === 'x' ? AX.X : p === 'y' ? AX.Y : p === 'z' ? AX.Z : META.split_presets && META.split_presets[+p] ? V3(...META.split_presets[+p].n) : null;
       if (!n) return;
-      setSplitNormal(n); S.split.off = 0; S.split.on = true;
+      setSplitNormal(n); S.split.off = 0; S.split.anchor = null; S.split.on = true;
     }
     refresh();
   });
@@ -133,8 +148,12 @@ export function initUI() {
 
   on('b-stl-a', 'click', () => exportHalf('A'));
   on('b-stl-b', 'click', () => exportHalf('B'));
-  on('b-stl-rec', 'click', () => exportSTL('rec'));
-  on('b-stl-lig', 'click', () => exportSTL('lig'));
+  on('b-stl-rec', 'click', exportReceptor);
+  $('#lig-export').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.k === 'all') exportLigands(); else exportLigand(+b.dataset.k);
+  });
   on('b-config2', 'click', exportConfig);
   on('b-shot', 'click', screenshot);
   on('b-config', 'click', exportConfig);
@@ -155,15 +174,15 @@ export function initUI() {
     if (rest.length) importFiles(rest);
   });
 
-  const sel = $('#s-printer');
+  const printer = $('#s-printer');
   for (const [key, p] of Object.entries(PRINTERS)) {
     const o = document.createElement('option');
     o.value = key; o.textContent = p[0];
-    sel.appendChild(o);
+    printer.appendChild(o);
   }
-  sel.value = S.printer;
+  printer.value = S.printer;
   $('#bed-hint').textContent = '打印床 ' + S.bed[0] + ' × ' + S.bed[1] + ' mm，最大高度 ' + S.bed[2] + ' mm';
-  sel.addEventListener('change', () => { applyPrinter(sel.value, PRINTERS[sel.value].slice(1)); refresh(); });
+  printer.addEventListener('change', () => { applyPrinter(printer.value, PRINTERS[printer.value].slice(1)); refresh(); });
   for (const id of ['n-bx', 'n-by', 'n-bz']) {
     on(id, 'input', () => {
       applyPrinter('custom', [Math.max(20, +$('#n-bx').value || 0), Math.max(20, +$('#n-by').value || 0), Math.max(20, +$('#n-bz').value || 0)]);
@@ -178,7 +197,7 @@ export function initUI() {
     const im = S.imports.find((x) => x.id === +b.dataset.id);
     if (!im) return;
     if (b.dataset.act === 'del') { scene.remove(im.obj); S.imports.splice(S.imports.indexOf(im), 1); }
-    else if (b.dataset.act === 'tolig') { if (!META) return; im.t = LIG.c.toArray(); applyImport(im); flash('已把 ' + im.name + ' 平移到配体中心'); }
+    else if (b.dataset.act === 'tolig') { if (!LIG) return; im.t = LIG.c.toArray(); applyImport(im); flash('已把 ' + im.name + ' 平移到当前配体中心'); }
     else im.visible = !im.visible;
     markImportsDirty();
     refresh();
@@ -225,7 +244,7 @@ export function initUI() {
 async function loadBundleFile(file) {
   try {
     const meta = await loadBundle(await file.arrayBuffer());
-    flash('已载入模型：' + meta.receptor.name + ' 受体 · ' + meta.ligand.name + ' 配体');
+    flash('已载入模型：' + meta.receptor.name + ' 受体 · ' + meta.ligands.map((l) => l.name).join('、') + ' 配体');
   } catch (err) {
     console.warn(err);
     flash('模型数据导入失败：' + (err && err.message ? err.message : err));

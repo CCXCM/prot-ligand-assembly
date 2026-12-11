@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "e2e": "node tools/e2e.mjs",
-    "e2e:server": "node tools/e2e-server.mjs",
+    "e2e:multi": "node tools/build.mjs --blob tests/fixtures/multiligand.blob --out .build/multiligand.html && node tools/e2e.mjs assembly-viewer.html .build/multiligand.html",
+    "e2e:server": "node tools/e2e-server.mjs assembly-viewer.html out/model-data.blob tests/fixtures/multiligand.blob",
     "e2e:live": "node tools/e2e-live.mjs",
     "test": "node tools/e2e.mjs",
     "lint": "eslint web/src"

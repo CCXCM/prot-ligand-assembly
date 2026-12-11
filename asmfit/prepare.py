@@ -1,4 +1,10 @@
-"""Turn any receptor / ligand mesh pair into an ASM1 bundle for the viewer."""
+"""Turn a receptor / ligand complex into an ASM1 bundle for the viewer.
+
+The receptor may contain any number of ligand copies; every ligand is aligned
+to its copy (when present), measured against the receptor body and stored as a
+full bundle part.  A one-ligand bundle keeps the original single-ligand keys
+and section names so older viewers keep working.
+"""
 from __future__ import annotations
 
 import json
@@ -69,6 +75,31 @@ def _path_worst(P, n, d, sample, h_step=0.5, max_travel=40.0):
     return worst
 
 
+def _split_metrics(normal, plane, vertices, centroid, resting_clearance, sample):
+    """Insertability and cut status of one ligand for one split plane.
+
+    The ligand belongs to the half containing its centroid and is pulled out
+    along that half's outward normal (A: +n, B: -n).
+    """
+    side_a = bool(float(centroid @ normal) <= plane)
+    direction = normal if side_a else -normal
+    half_plane = plane if side_a else -plane
+    worst = float(_path_worst(vertices, direction, half_plane, sample).min())
+    signed = vertices @ normal - plane
+    cut = bool(float(signed.max()) > 0.3 and float(signed.min()) < -0.3)
+    return {
+        'side_a': side_a,
+        'worst': worst,
+        'cut': cut,
+        'insertable': bool(worst >= resting_clearance - 0.05),
+    }
+
+
+def _split_score(feasible, worst, fraction, blocked_count):
+    return ((100.0 if feasible else 0.0) + min(worst, 1.0)
+            - 0.6 * abs(fraction - 0.5) - 30.0 * blocked_count)
+
+
 def _unit_scale(fmt: str, units) -> float:
     if units is None:
         units = 'auto'
@@ -99,97 +130,253 @@ def _file_safe(name: str) -> str:
     return cleaned or 'model'
 
 
-def prepare(receptor, ligand, *, licorice=None, receptor_name=None, ligand_name=None,
-            units='auto', h=0.5, clearance=0.2, out_dir=None, log=None) -> bytes:
-    """Prepare one receptor / ligand pair and return the ASM1 bundle bytes.
+def _as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
 
-    See ARCHITECTURE.md for the bundle contract.  With out_dir the bundle, STL
-    exports and the JSON / markdown reports are also written there.
+
+def _entry(sequence, index):
+    return sequence[index] if 0 <= index < len(sequence) else None
+
+
+_KEY_WEIGHTS = np.array([1.0, 1.7320508075688772, 3.141592653589793])
+_KEY_TOLERANCE = 1e-3
+
+
+def _edge_data(V: np.ndarray, F: np.ndarray) -> dict:
+    """Per-triangle sorted edge lengths, continuous sort keys and centroids.
+
+    The sort key is a continuous, positive-weighted sum of the sorted edge
+    lengths.  Unlike a lexicographic sort it cannot be flipped by floating
+    point noise on one coordinate while another coordinate differs a lot:
+    triangles with close keys are close in all three edge lengths, so a local
+    swap in the order stays within the copy tolerance.
     """
-    emit = log if log is not None else (lambda message: None)
-    if h is None or not np.isfinite(h) or h <= 0:
-        raise ValueError(f'h must be a positive grid spacing, not {h!r}')
-    if clearance is None or not np.isfinite(clearance) or clearance < 0:
-        raise ValueError(f'clearance must be a non-negative distance, not {clearance!r}')
+    edges = np.sort(ml.tri_edges(V, F), axis=1)
+    keys = edges @ _KEY_WEIGHTS
+    order = np.argsort(keys, kind='stable')
+    return {
+        'keys': keys,
+        'order': order,
+        'sorted': edges[order],
+        'centroids': V[F].mean(1),
+    }
 
-    started = time.time()
 
-    def note(message: str) -> None:
-        emit(f'[{time.time() - started:6.1f}s] {message}')
+def _edge_sets_match(source: dict, target: dict, atol: float = 2e-3) -> bool:
+    """True when two triangle edge-triple multisets agree within atol.
 
-    receptor_name = receptor_name or Path(receptor).stem.upper() or 'RECEPTOR'
-    ligand_name = ligand_name or Path(ligand).stem.upper() or 'LIGAND'
+    The fast path compares the canonically sorted rows.  A few triangles can
+    still trade places when two distinct triples have nearly the same sort key
+    (the key is continuous, so such rows are local neighbours); the fallback
+    matches them with a small sliding window.
+    """
+    if len(source['sorted']) != len(target['sorted']):
+        return False
+    if np.allclose(source['sorted'], target['sorted'], atol=atol):
+        return True
+    return _local_multiset_match(source['sorted'], target['sorted'], atol)
 
-    # ---- inputs: read, convert units, weld -------------------------------------
-    Vr, Fr, _ = _load_mesh(receptor, units, 'receptor')
-    Vl, Fl, _ = _load_mesh(ligand, units, 'ligand')
-    components = ml.split_components(Vr, Fr)
-    note(f'receptor mesh: {len(Vr)} verts, {len(Fr)} tris, {len(components)} components')
-    note(f'ligand mesh: {len(Vl)} verts, {len(Fl)} tris')
 
-    # ---- ligand copy inside the receptor file ----------------------------------
-    copy_index = None
-    for index, (V, F) in enumerate(components):
-        if (len(V) == len(Vl) and len(F) == len(Fl)
-                and np.allclose(ml.tri_edges(V, F), ml.tri_edges(Vl, Fl), atol=2e-3)):
-            copy_index = index
-    if copy_index is not None:
-        Vc, Fc = components[copy_index]
-        ca, cb = Vl[Fl].mean(1), Vc[Fc].mean(1)
-        R, t = ml.kabsch(ca, cb)
-        rmsd = float(np.sqrt(((ca @ R.T + t - cb) ** 2).sum(1).mean()))
-        rotation = float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
-        Vl = Vl @ R.T + t
-        alignment = {'found': True, 'R': R.tolist(), 't': t.tolist(),
-                     'rmsd': rmsd, 'rotation_deg': rotation}
-        note(f'ligand aligned to the copy in the receptor file: rotation {rotation:.2f} deg, '
-             f'RMSD {rmsd:.1e} A')
-    else:
-        R, t = np.eye(3), np.zeros(3)
-        alignment = {'found': False, 'R': R.tolist(), 't': t.tolist(),
-                     'rmsd': None, 'rotation_deg': 0.0}
-        note('warning: no ligand copy in the receptor file - assuming both files share one frame')
+def _local_multiset_match(source: np.ndarray, target: np.ndarray,
+                          atol: float, window: int = 128) -> bool:
+    count = len(source)
+    used = np.zeros(count, dtype=bool)
+    for index in range(count):
+        row = source[index]
+        best = -1
+        best_distance = atol
+        lower = max(0, index - window)
+        upper = min(count, index + window + 1)
+        for candidate in range(lower, upper):
+            if used[candidate]:
+                continue
+            distance = float(np.abs(target[candidate] - row).max())
+            if distance <= best_distance:
+                best = candidate
+                best_distance = distance
+        if best < 0:
+            return False
+        used[best] = True
+    return True
 
-    # ---- receptor body / cavity / extra components -----------------------------
-    body_vertices: list[np.ndarray] = []
-    body_faces: list[np.ndarray] = []
-    offset = 0
-    negatives: list[tuple[np.ndarray, np.ndarray, float]] = []
-    for index, (V, F) in enumerate(components):
-        if index == copy_index:
+
+def _runs(keys_sorted: np.ndarray, tolerance: float = _KEY_TOLERANCE):
+    """Split a sorted key array into runs whose neighbouring gap is <= tolerance."""
+    runs = []
+    start = 0
+    for index in range(1, len(keys_sorted)):
+        if keys_sorted[index] - keys_sorted[index - 1] > tolerance:
+            runs.append((start, index))
+            start = index
+    runs.append((start, len(keys_sorted)))
+    return runs
+
+
+def _fingerprint_orders(ligand: dict, component: dict):
+    """Order triangles by a rigid-invariant distance fingerprint.
+
+    Used when the sort keys leave large ambiguous runs (for example a highly
+    symmetric icosphere): the distance from each triangle centroid to all
+    other centroids is invariant under a rigid transform, so corresponding
+    triangles receive the same ordering even if the triangle order differs.
+    """
+    source = ligand['centroids']
+    target = component['centroids']
+    order_source = ligand['order']
+    order_target = component['order']
+    runs_source = _runs(ligand['keys'][order_source])
+    runs_target = _runs(component['keys'][order_target])
+    if [stop - start for start, stop in runs_source] != [
+            stop - start for start, stop in runs_target]:
+        return None
+    total = sum(stop - start for start, stop in runs_source if stop - start > 1) * len(source)
+    if total > 2_000_000:
+        return None
+
+    def fingerprint(centroids, indices):
+        result = {}
+        for index in indices:
+            distances = np.linalg.norm(centroids - centroids[index], axis=1)
+            result[index] = tuple(np.round(np.sort(distances), 4))
+        return result
+
+    paired_source = []
+    paired_target = []
+    for (start, stop), (target_start, target_stop) in zip(runs_source, runs_target):
+        members_source = order_source[start:stop]
+        members_target = order_target[target_start:target_stop]
+        if len(members_source) == 1:
+            paired_source.append(members_source[0])
+            paired_target.append(members_target[0])
             continue
-        volume = ml.mesh_volume(V, F)
-        if volume > 0:
-            body_vertices.append(V)
-            body_faces.append(F + offset)
-            offset += len(V)
-        elif volume < 0:
-            negatives.append((V, F, volume))
-    if not body_vertices:
-        raise ValueError(
-            f'receptor mesh {receptor!s} has no positive-volume component; nothing to print')
-    Vmain = np.concatenate(body_vertices, axis=0)
-    Fmain = np.concatenate(body_faces, axis=0)
+        prints_source = fingerprint(source, members_source)
+        prints_target = fingerprint(target, members_target)
+        paired_source.extend(sorted(members_source, key=lambda index: prints_source[index]))
+        paired_target.extend(sorted(members_target, key=lambda index: prints_target[index]))
+    if len(paired_source) != len(source):
+        return None
+    return np.array(paired_source), np.array(paired_target)
 
-    cavity = None
-    extra: list[tuple[np.ndarray, np.ndarray]] = []
-    if negatives:
-        largest = int(np.argmax([abs(volume) for _, _, volume in negatives]))
-        cavity = negatives[largest][:2]
-        extra = [(V, F) for index, (V, F, _) in enumerate(negatives) if index != largest]
-        note(f'internal cavity: {len(cavity[0])} verts, volume '
-             f'{ml.mesh_volume(*cavity):.1f} A^3')
-    if extra:
-        note(f'{len(extra)} additional negative-volume component(s) recorded in extra')
 
-    # ---- licorice primitives, moved with the ligand ----------------------------
-    primitives = formats.read_licorice(licorice) if licorice is not None else []
-    for primitive in primitives:
-        primitive['c'] = (R @ primitive['c'] + t).tolist()
-        if 'axis' in primitive:
-            primitive['axis'] = (R @ primitive['axis']).tolist()
+def _refine_transform(R, t, source: np.ndarray, target: np.ndarray, iterations: int = 3):
+    """Refine a rigid transform by nearest-neighbour correspondence."""
+    from scipy.spatial import cKDTree
+    tree = cKDTree(target)
+    for _ in range(iterations):
+        moved = source @ R.T + t
+        _, nearest = tree.query(moved, k=1)
+        R, t = ml.kabsch(source, target[nearest])
+    distance, _ = tree.query(source @ R.T + t, k=1)
+    return R, t, float(np.sqrt((distance ** 2).mean()))
 
-    # ---- exact fit numbers -----------------------------------------------------
+
+def _ransac_transform(source: np.ndarray, target: np.ndarray,
+                      tolerance: float = 2e-3, max_attempts: int = 256):
+    """Fallback transform search for congruent point sets without a good pairing.
+
+    Only used when the canonical pairing is ambiguous (a mesh made of many
+    congruent triangles, such as a sphere) and the triangle order differs.
+    Three non-collinear anchor centroids with distinct pairwise distances fix a
+    rigid transform; candidates are verified with nearest-neighbour RMSD.
+    """
+    from scipy.spatial import cKDTree
+    count = len(source)
+    if count < 3 or count > 2000:
+        return None
+
+    anchor = None
+    for i1 in range(1, min(count, 40)):
+        for i2 in range(i1 + 1, min(count, 40)):
+            d01 = float(np.linalg.norm(source[i1] - source[0]))
+            d02 = float(np.linalg.norm(source[i2] - source[0]))
+            d12 = float(np.linalg.norm(source[i2] - source[i1]))
+            if min(d01, d02, d12) < 1e-6:
+                continue
+            if min(abs(d01 - d02), abs(d01 - d12), abs(d02 - d12)) < 1e-2:
+                continue
+            if np.linalg.norm(np.cross(source[i1] - source[0], source[i2] - source[0])) < 1e-4:
+                continue
+            anchor = (i1, i2, d01, d02, d12)
+            break
+        if anchor is not None:
+            break
+    if anchor is None:
+        return None
+    i1, i2, d01, d02, d12 = anchor
+    tree = cKDTree(target)
+    anchors_source = source[[0, i1, i2]]
+    best = None
+    attempts = 0
+    for j0 in range(count):
+        candidates_1 = [j for j in tree.query_ball_point(target[j0], d01 + tolerance)
+                        if abs(np.linalg.norm(target[j] - target[j0]) - d01) <= tolerance]
+        candidates_2 = [j for j in tree.query_ball_point(target[j0], d02 + tolerance)
+                        if abs(np.linalg.norm(target[j] - target[j0]) - d02) <= tolerance]
+        for j1 in candidates_1:
+            for j2 in candidates_2:
+                if j1 == j2:
+                    continue
+                if abs(np.linalg.norm(target[j2] - target[j1]) - d12) > tolerance:
+                    continue
+                R, t = ml.kabsch(anchors_source, target[[j0, j1, j2]])
+                R, t, rmsd = _refine_transform(R, t, source, target)
+                attempts += 1
+                if best is None or rmsd < best[2]:
+                    best = (R, t, rmsd)
+                if rmsd < 1e-3 or attempts >= max_attempts:
+                    return best
+    return best
+
+
+def _match_copy_transform(ligand: dict, component: dict):
+    """Rigid transform from a ligand to its copy, plus the residual RMSD.
+
+    Triangles are first paired in the canonical order implied by their sorted
+    edge triples.  Isolated keys give an unambiguous Kabsch seed; when the key
+    runs are ambiguous (congruent triangles) the pairings are refined with
+    rigid-invariant distance fingerprints, and every candidate transform is
+    polished with nearest-neighbour matching.
+    """
+    source = ligand['centroids']
+    target = component['centroids']
+    order_source = ligand['order']
+    order_target = component['order']
+    starts = [ml.kabsch(source[order_source], target[order_target])]
+
+    runs_source = _runs(ligand['keys'][order_source])
+    runs_target = _runs(component['keys'][order_target])
+    if [stop - start for start, stop in runs_source] == [
+            stop - start for start, stop in runs_target]:
+        singleton = [(order_source[start], order_target[target_start])
+                     for (start, stop), (target_start, target_stop)
+                     in zip(runs_source, runs_target)
+                     if stop - start == 1]
+        if len(singleton) >= 3:
+            source_indices = np.array([pair[0] for pair in singleton])
+            target_indices = np.array([pair[1] for pair in singleton])
+            starts.append(ml.kabsch(source[source_indices], target[target_indices]))
+        else:
+            fingerprint = _fingerprint_orders(ligand, component)
+            if fingerprint is not None:
+                starts.append(ml.kabsch(source[fingerprint[0]], target[fingerprint[1]]))
+
+    best = None
+    for R, t in starts:
+        R, t, rmsd = _refine_transform(R, t, source, target)
+        if best is None or rmsd < best[2]:
+            best = (R, t, rmsd)
+    if best is None or best[2] > 0.01:
+        fallback = _ransac_transform(source, target)
+        if fallback is not None and (best is None or fallback[2] < best[2]):
+            best = fallback
+    return best
+
+
+def _ligand_fit(Vl, Fl, Vmain, Fmain, centroid, target, source):
     d_lig = ml.signed_distance(Vl, Vmain, Fmain, k=12)
     lo, hi = Vl.min(0) - 6.0, Vl.max(0) + 6.0
     pocket = np.where(np.all((Vmain >= lo) & (Vmain <= hi), axis=1))[0]
@@ -201,13 +388,10 @@ def prepare(receptor, ligand, *, licorice=None, receptor_name=None, ligand_name=
     face_area = 0.5 * np.linalg.norm(ml.face_normals(Vl, Fl), axis=1)
     total_area = float(face_area.sum())
     if total_area <= 0:
-        raise ValueError(f'ligand mesh {ligand!s} has zero surface area')
+        raise ValueError(f'ligand mesh {source!s} has zero surface area')
 
     def area_fraction(threshold):
         return float(face_area[(d_lig[Fl] < threshold).all(1)].sum() / total_area)
-
-    centroid = Vl.mean(0)
-    target = float(clearance)
 
     def min_clearance(scale):
         return float(ml.signed_distance(
@@ -237,13 +421,202 @@ def prepare(receptor, ligand, *, licorice=None, receptor_name=None, ligand_name=
         'suggest_ligand_scale': float(suggested_scale),
         'suggest_pocket_offset': float(max(0.0, target - d_lig.min())),
     }
-    note('fit: min clearance %.3f A, interference area %.1f%%, buried(<2A) area %.1f%%, '
-         'suggest ligand scale %.3f or pocket offset %.3f A'
-         % (fit['ligand_min_clearance'], 100 * fit['interference_area_frac'],
-            100 * fit['buried_area_frac_2.0'], fit['suggest_ligand_scale'],
-            fit['suggest_pocket_offset']))
+    return fit, d_lig
 
-    # ---- signed distance fields ------------------------------------------------
+
+def _read_licorice(path, R, t):
+    if path is None:
+        return []
+    primitives = formats.read_licorice(path)
+    for primitive in primitives:
+        primitive['c'] = (R @ primitive['c'] + t).tolist()
+        if 'axis' in primitive:
+            primitive['axis'] = (R @ primitive['axis']).tolist()
+    return primitives
+
+
+def _sdf_meta(lo, h, dims, section):
+    return {'origin': lo.tolist(), 'h': float(h), 'dims': dims.tolist(),
+            'range': 8.0, 'section': section}
+
+
+def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
+            ligand_names=None, ligand_roles=None, units='auto', h=0.5,
+            clearance=0.2, out_dir=None, log=None) -> bytes:
+    """Prepare a receptor with one or more ligands and return ASM1 bundle bytes.
+
+    ligands is a path or a list of paths.  licorice, ligand_names and
+    ligand_roles are None, a single value, or a list indexed like the ligands.
+    With out_dir the bundle, STL exports and the JSON / markdown reports are
+    also written there.
+    """
+    emit = log if log is not None else (lambda message: None)
+    if h is None or not np.isfinite(h) or h <= 0:
+        raise ValueError(f'h must be a positive grid spacing, not {h!r}')
+    if clearance is None or not np.isfinite(clearance) or clearance < 0:
+        raise ValueError(f'clearance must be a non-negative distance, not {clearance!r}')
+
+    started = time.time()
+
+    def note(message: str) -> None:
+        emit(f'[{time.time() - started:6.1f}s] {message}')
+
+    ligand_paths = _as_list(ligands)
+    if not ligand_paths:
+        raise ValueError('at least one ligand mesh is required')
+    name_entries = _as_list(ligand_names)
+    role_entries = _as_list(ligand_roles)
+    licorice_entries = _as_list(licorice)
+
+    ligand_names_final: list[str] = []
+    ligand_roles_final: list[str] = []
+    licorice_paths: list = []
+    for index, path in enumerate(ligand_paths):
+        name = _entry(name_entries, index)
+        if name is None or name == '':
+            name = Path(path).stem.upper() or f'LIGAND{index + 1}'
+        elif not isinstance(name, str):
+            raise ValueError(f'ligand name {index + 1} must be a string or null')
+        role = _entry(role_entries, index)
+        if role is None:
+            role = ''
+        elif not isinstance(role, str):
+            raise ValueError(f'ligand role {index + 1} must be a string or null')
+        licorice_path = _entry(licorice_entries, index)
+        if licorice_path is not None and not isinstance(licorice_path, (str, os.PathLike)):
+            raise ValueError(f'licorice for ligand {index + 1} must be a path or null')
+        ligand_names_final.append(name)
+        ligand_roles_final.append(role)
+        licorice_paths.append(licorice_path)
+
+    receptor_name = receptor_name or Path(receptor).stem.upper() or 'RECEPTOR'
+
+    # ---- inputs: read, convert units, weld -------------------------------------
+    Vr, Fr, _ = _load_mesh(receptor, units, 'receptor')
+    components = ml.split_components(Vr, Fr)
+    component_volumes = [ml.mesh_volume(V, F) for V, F in components]
+    note(f'receptor mesh: {len(Vr)} verts, {len(Fr)} tris, {len(components)} components')
+
+    loaded_ligands: list[tuple[np.ndarray, np.ndarray]] = []
+    for index, path in enumerate(ligand_paths):
+        V, F, _ = _load_mesh(path, units, f'ligand {index + 1}')
+        loaded_ligands.append((V, F))
+        note(f'ligand {index + 1} {ligand_names_final[index]!r}: '
+             f'{len(V)} verts, {len(F)} tris')
+
+    # ---- ligand copies inside the receptor file --------------------------------
+    component_info = []
+    for index, (V, F) in enumerate(components):
+        if component_volumes[index] <= 0:
+            component_info.append(None)
+            continue
+        data = _edge_data(V, F)
+        data['centroid'] = V.mean(0)
+        component_info.append(data)
+
+    used_copies: set[int] = set()
+    ligand_infos: list[dict] = []
+    for index, (V, F) in enumerate(loaded_ligands):
+        source = ligand_paths[index]
+        data = _edge_data(V, F)
+        own_centroid = V.mean(0)
+        matches = []
+        for component_index, info in enumerate(component_info):
+            if info is None or component_index in used_copies:
+                continue
+            component_V, component_F = components[component_index]
+            if (len(component_V) != len(V) or len(component_F) != len(F)):
+                continue
+            if _edge_sets_match(info, data):
+                matches.append(component_index)
+        if matches:
+            best = min(matches, key=lambda candidate: float(
+                np.linalg.norm(component_info[candidate]['centroid'] - own_centroid)))
+            used_copies.add(best)
+            distance = float(np.linalg.norm(component_info[best]['centroid'] - own_centroid))
+            if distance <= 1.0:
+                R, t = np.eye(3), np.zeros(3)
+                rmsd = 0.0
+                rotation = 0.0
+                note(f'ligand {index + 1} is already placed at a receptor component '
+                     f'(centroid distance {distance:.2f} A)')
+            else:
+                R, t, rmsd = _match_copy_transform(data, component_info[best])
+                rotation = float(np.degrees(np.arccos(
+                    np.clip((np.trace(R) - 1) / 2, -1, 1))))
+                V = V @ R.T + t
+                note(f'ligand {index + 1} aligned to the copy in the receptor file: '
+                     f'rotation {rotation:.2f} deg, RMSD {rmsd:.1e} A')
+            alignment = {'found': True, 'R': R.tolist(), 't': t.tolist(),
+                         'rmsd': rmsd, 'rotation_deg': rotation}
+        else:
+            R, t = np.eye(3), np.zeros(3)
+            alignment = {'found': False, 'R': R.tolist(), 't': t.tolist(),
+                         'rmsd': None, 'rotation_deg': 0.0}
+            note(f'warning: no copy of ligand {index + 1} in the receptor file - '
+                 'keeping its coordinates')
+        ligand_infos.append({
+            'source': source,
+            'V': V,
+            'F': F,
+            'name': ligand_names_final[index],
+            'role': ligand_roles_final[index],
+            'R': R,
+            't': t,
+            'alignment': alignment,
+            'centroid': V.mean(0),
+            'licorice_path': licorice_paths[index],
+        })
+
+    # ---- receptor body / cavity / extra components -----------------------------
+    body_vertices: list[np.ndarray] = []
+    body_faces: list[np.ndarray] = []
+    offset = 0
+    negatives: list[tuple[np.ndarray, np.ndarray, float]] = []
+    for index, (V, F) in enumerate(components):
+        if index in used_copies:
+            continue
+        volume = component_volumes[index]
+        if volume > 0:
+            body_vertices.append(V)
+            body_faces.append(F + offset)
+            offset += len(V)
+        elif volume < 0:
+            negatives.append((V, F, volume))
+    if not body_vertices:
+        raise ValueError(
+            f'receptor mesh {receptor!s} has no positive-volume component; nothing to print')
+    Vmain = np.concatenate(body_vertices, axis=0)
+    Fmain = np.concatenate(body_faces, axis=0)
+
+    cavity = None
+    extra: list[tuple[np.ndarray, np.ndarray]] = []
+    if negatives:
+        largest = int(np.argmax([abs(volume) for _, _, volume in negatives]))
+        cavity = negatives[largest][:2]
+        extra = [(V, F) for index, (V, F, _) in enumerate(negatives) if index != largest]
+        note(f'internal cavity: {len(cavity[0])} verts, volume '
+             f'{ml.mesh_volume(*cavity):.1f} A^3')
+    if extra:
+        note(f'{len(extra)} additional negative-volume component(s) recorded in extra')
+
+    # ---- licorice primitives, moved with each ligand ---------------------------
+    for info in ligand_infos:
+        info['licorice'] = _read_licorice(info['licorice_path'], info['R'], info['t'])
+
+    # ---- exact fit numbers per ligand ------------------------------------------
+    target = float(clearance)
+    for index, info in enumerate(ligand_infos):
+        fit, d_lig = _ligand_fit(info['V'], info['F'], Vmain, Fmain,
+                                 info['centroid'], target, info['source'])
+        info['fit'] = fit
+        info['d_lig'] = d_lig
+        note(f'ligand {index + 1} fit: min clearance {fit["ligand_min_clearance"]:.3f} A, '
+             f'interference area {100 * fit["interference_area_frac"]:.1f}%, '
+             f'suggest scale {fit["suggest_ligand_scale"]:.3f} or offset '
+             f'{fit["suggest_pocket_offset"]:.3f} A')
+
+    # ---- signed distance fields -------------------------------------------------
     def progress(name):
         state = {'last': -1}
 
@@ -257,13 +630,17 @@ def prepare(receptor, ligand, *, licorice=None, receptor_name=None, ligand_name=
 
     lo_r, h, dims_r, enc_r, D_r = ml.sdf_grid(
         Vmain, Fmain, h=h, progress=progress('receptor SDF'))
-    lo_l, _, dims_l, enc_l, D_l = ml.sdf_grid(Vl, Fl, h=h)
     volume_grid = float((D_r < 0).sum() * h ** 3)
     volume_mesh = ml.mesh_volume(Vmain, Fmain)
     note(f'receptor SDF {tuple(dims_r)}: solid volume from grid {volume_grid:.0f} A^3 '
          f'vs mesh {volume_mesh:.0f} A^3')
 
-    # ---- split-direction search (same maths as the viewer) ---------------------
+    for index, info in enumerate(ligand_infos):
+        lo_l, _, dims_l, enc_l, _ = ml.sdf_grid(info['V'], info['F'], h=h)
+        info['sdf'] = _sdf_meta(lo_l, h, dims_l, f'sdf_lig{index}')
+        info['sdf_encoded'] = enc_l
+
+    # ---- split-direction search (plane through ligand 0's centroid) ------------
     sample = _make_sampler(lo_r, h, dims_r, D_r)
     sub = np.stack(np.meshgrid(
         *[lo_r[axis] + h * np.arange(0, dims_r[axis], 2) for axis in range(3)],
@@ -271,31 +648,53 @@ def prepare(receptor, ligand, *, licorice=None, receptor_name=None, ligand_name=
     inside = D_r[::2, ::2, ::2].reshape(-1) < 0
     sub_in = sub[inside]
     directions = _fib_sphere(800)
-    bound_min = float(d_lig.min())
+    centroid0 = ligand_infos[0]['centroid']
+    ligand_count = len(ligand_infos)
     candidates = []
     for normal in directions:
-        plane = float(centroid @ normal)
-        worst = float(_path_worst(Vl, normal, plane, sample).min())
+        plane = float(centroid0 @ normal)
+        metrics = [_split_metrics(normal, plane, info['V'], info['centroid'],
+                                  info['fit']['ligand_min_clearance'], sample)
+                   for info in ligand_infos]
+        worst = metrics[0]['worst']
+        feasible = metrics[0]['insertable']
+        cut = [k for k in range(1, ligand_count) if metrics[k]['cut']]
+        blocked = [k for k in range(1, ligand_count) if not metrics[k]['insertable']]
+        worst_all = min(item['worst'] for item in metrics)
         fraction = float((sub_in @ normal <= plane).mean()) if len(sub_in) else 0.0
-        feasible = worst >= bound_min - 0.05
-        score = (100.0 if feasible else 0.0) + min(worst, 1.0) - 0.6 * abs(fraction - 0.5)
-        candidates.append((score, worst, fraction, feasible, normal))
-    candidates.sort(key=lambda item: -item[0])
+        score = _split_score(feasible, worst, fraction, len(blocked))
+        candidates.append({
+            'score': score, 'n': normal, 'worst': worst, 'fracA': fraction,
+            'feasible': bool(feasible), 'cut': cut, 'blocked': blocked,
+            'worst_all': float(worst_all),
+        })
+    candidates.sort(key=lambda item: -item['score'])
     presets = []
-    for _, worst, fraction, feasible, normal in candidates:
+    for item in candidates:
+        normal = item['n']
         if all(np.degrees(np.arccos(np.clip(normal @ preset['n'], -1, 1))) > 25
                for preset in presets):
-            presets.append({'n': normal.tolist(), 'd': float(centroid @ normal),
-                            'worst': worst, 'fracA': fraction, 'feasible': bool(feasible)})
+            preset = {
+                'n': normal.tolist(),
+                'd': float(centroid0 @ normal),
+                'worst': item['worst'],
+                'fracA': item['fracA'],
+                'feasible': item['feasible'],
+            }
+            if ligand_count > 1:
+                preset['cut'] = item['cut']
+                preset['blocked'] = item['blocked']
+                preset['worst_all'] = item['worst_all']
+            presets.append(preset)
         if len(presets) == 4:
             break
-    feasible_count = sum(1 for item in candidates if item[3])
-    note(f'split search: {feasible_count}/{len(candidates)} directions allow the ligand to be '
+    feasible_count = sum(1 for item in candidates if item['feasible'])
+    note(f'split search: {feasible_count}/{len(candidates)} directions allow ligand 1 to be '
          'pulled out; best ' + ', '.join(
              'worst %.2f A fracA %.2f' % (preset['worst'], preset['fracA'])
              for preset in presets))
 
-    # ---- bundle sections -------------------------------------------------------
+    # ---- bundle sections --------------------------------------------------------
     sections: dict[str, np.ndarray] = {}
 
     def add_mesh(prefix, V, F):
@@ -304,44 +703,101 @@ def prepare(receptor, ligand, *, licorice=None, receptor_name=None, ligand_name=
         sections[prefix + '_idx'] = np.ascontiguousarray(F.astype(np.uint32))
 
     add_mesh('rec', Vmain, Fmain)
-    add_mesh('lig', Vl, Fl)
+    if ligand_count == 1:
+        add_mesh('lig', ligand_infos[0]['V'], ligand_infos[0]['F'])
+    else:
+        for index, info in enumerate(ligand_infos):
+            add_mesh(f'lig{index}', info['V'], info['F'])
     if cavity is not None:
         add_mesh('cav', cavity[0], cavity[1])
     sections['sdf_rec'] = np.ascontiguousarray(enc_r.reshape(-1))
-    sections['sdf_lig'] = np.ascontiguousarray(enc_l.reshape(-1))
+    if ligand_count == 1:
+        sections['sdf_lig'] = np.ascontiguousarray(ligand_infos[0]['sdf_encoded'].reshape(-1))
+    else:
+        for index, info in enumerate(ligand_infos):
+            sections[f'sdf_lig{index}'] = np.ascontiguousarray(
+                info['sdf_encoded'].reshape(-1))
+        sections['lig_pos'] = sections['lig0_pos']
+        sections['lig_idx'] = sections['lig0_idx']
+        sections['sdf_lig'] = sections['sdf_lig0']
 
-    meta = {
-        'format': 'asm1',
-        'units': 'angstrom',
-        'sections': [],
-        'receptor': dict(_part_stats(Vmain, Fmain), name=receptor_name,
-                         pos='rec_pos', idx='rec_idx'),
-        'ligand': dict(_part_stats(Vl, Fl), name=ligand_name,
-                       pos='lig_pos', idx='lig_idx', centroid=centroid.tolist()),
-        'cavity': (dict(_part_stats(*cavity), name='cavity',
-                        pos='cav_pos', idx='cav_idx') if cavity is not None else None),
-        'extra': [_part_stats(V, F) for V, F in extra],
-        'alignment': alignment,
-        'licorice': primitives,
-        'sdf': {
-            'receptor': {'origin': lo_r.tolist(), 'h': float(h), 'dims': dims_r.tolist(),
-                         'range': 8.0, 'section': 'sdf_rec', 'volume_grid': volume_grid},
-            'ligand': {'origin': lo_l.tolist(), 'h': float(h), 'dims': dims_l.tolist(),
-                       'range': 8.0, 'section': 'sdf_lig'},
-        },
-        'fit': fit,
-        'split_presets': presets,
-    }
+    # ---- metadata ---------------------------------------------------------------
+    receptor_meta = dict(_part_stats(Vmain, Fmain), name=receptor_name,
+                         pos='rec_pos', idx='rec_idx')
+    cavity_meta = (dict(_part_stats(*cavity), name='cavity',
+                        pos='cav_pos', idx='cav_idx') if cavity is not None else None)
+    extra_meta = [_part_stats(V, F) for V, F in extra]
+    receptor_sdf = _sdf_meta(lo_r, h, dims_r, 'sdf_rec')
+    receptor_sdf['volume_grid'] = volume_grid
+
+    if ligand_count == 1:
+        info = ligand_infos[0]
+        meta = {
+            'format': 'asm1',
+            'units': 'angstrom',
+            'sections': [],
+            'receptor': receptor_meta,
+            'ligand': dict(_part_stats(info['V'], info['F']), name=info['name'],
+                           pos='lig_pos', idx='lig_idx',
+                           centroid=info['centroid'].tolist()),
+            'cavity': cavity_meta,
+            'extra': extra_meta,
+            'alignment': info['alignment'],
+            'licorice': info['licorice'],
+            'sdf': {
+                'receptor': receptor_sdf,
+                'ligand': {**info['sdf'], 'section': 'sdf_lig'},
+            },
+            'fit': info['fit'],
+            'split_presets': presets,
+        }
+    else:
+        entries = []
+        for index, info in enumerate(ligand_infos):
+            entry = dict(_part_stats(info['V'], info['F']), name=info['name'],
+                         role=info['role'], pos=f'lig{index}_pos', idx=f'lig{index}_idx',
+                         alignment=info['alignment'], licorice=info['licorice'],
+                         sdf=info['sdf'], fit=info['fit'])
+            entries.append(entry)
+        legacy = {key: value for key, value in entries[0].items()
+                  if key not in ('alignment', 'licorice', 'sdf', 'fit')}
+        legacy['pos'] = 'lig_pos'
+        legacy['idx'] = 'lig_idx'
+        legacy_sdf = dict(entries[0]['sdf'])
+        legacy_sdf['section'] = 'sdf_lig'
+        meta = {
+            'format': 'asm1',
+            'units': 'angstrom',
+            'sections': [],
+            'receptor': receptor_meta,
+            'ligand': legacy,
+            'cavity': cavity_meta,
+            'extra': extra_meta,
+            'alignment': entries[0]['alignment'],
+            'licorice': entries[0]['licorice'],
+            'sdf': {'receptor': receptor_sdf, 'ligand': legacy_sdf},
+            'fit': entries[0]['fit'],
+            'split_presets': presets,
+            'ligands': entries,
+        }
+
     blob = write_bundle(meta, sections)
     note('prepared bundle (%.2f MB gzipped)' % (len(blob) / 1e6))
 
-    # ---- optional exports ------------------------------------------------------
+    # ---- optional exports -------------------------------------------------------
     if out_dir is not None:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         (out / 'model-data.blob').write_bytes(blob)
         ml.write_stl(str(out / f'receptor_{_file_safe(receptor_name)}.stl'), Vmain, Fmain)
-        ml.write_stl(str(out / f'ligand_{_file_safe(ligand_name)}.stl'), Vl - centroid, Fl)
+        if ligand_count == 1:
+            info = ligand_infos[0]
+            ml.write_stl(str(out / f'ligand_{_file_safe(info["name"])}.stl'),
+                         info['V'] - info['centroid'], info['F'])
+        else:
+            for index, info in enumerate(ligand_infos):
+                ml.write_stl(str(out / f'ligand_{index}_{_file_safe(info["name"])}.stl'),
+                             info['V'] - info['centroid'], info['F'])
         if cavity is not None:
             ml.write_stl(str(out / 'cavity.stl'), cavity[0], cavity[1])
         with open(out / 'report.json', 'w', encoding='utf-8') as handle:

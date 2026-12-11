@@ -1,5 +1,5 @@
 // Entry point: initialise the app once, wire the presentation hooks, then load the embedded model.
-import { META, SDFR, SDFL, REC, LIG, camera, raycaster, hooks, hasModel } from './core/ctx.js';
+import { META, SDFR, SDFL, REC, LIGS, camera, raycaster, hooks, hasModel } from './core/ctx.js';
 import { S, stats } from './core/state.js';
 import { V3 } from './core/util.js';
 import { splitN, splitD, searchSplit } from './core/split.js';
@@ -15,7 +15,7 @@ import { initMagAssets } from './scene/magnets.js';
 import { $, flash } from './ui/dom.js';
 import { initUI } from './ui/events.js';
 import { tick } from './ui/play.js';
-import { refresh } from './ui/refresh.js';
+import { refresh, selectLigand } from './ui/refresh.js';
 import { syncNames } from './ui/panels.js';
 import { setPick, syncPickUi } from './ui/picking.js';
 import { loadBundle } from './ui/loader.js';
@@ -30,11 +30,13 @@ hooks.sessionReset = markImportsDirty;
 
 // window.__asm: debug / test hook described in ARCHITECTURE.md.
 const api = {
-  S, stats, REC, LIG,
-  splitN, splitD, refresh, searchSplit, addPlanePair, addMagnet, setPick, solveFit,
+  S, stats, REC,
+  splitN, splitD, refresh, searchSplit, addPlanePair, addMagnet, setPick, solveFit, selectLigand,
   march, visibleRec, buildHalf, halfFragments, V3, loadBundle,
 };
 Object.defineProperties(api, {
+  LIG: { get: () => LIGS[0], enumerable: true },          // the first ligand; LIGS holds all of them
+  LIGS: { get: () => LIGS, enumerable: true },
   META: { get: () => META, enumerable: true },
   SDFR: { get: () => SDFR, enumerable: true },
   SDFL: { get: () => SDFL, enumerable: true },

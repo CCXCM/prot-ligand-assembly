@@ -1,16 +1,18 @@
 // End-to-end regression test for the single-file viewer.
 //
-//   node tools/e2e.mjs [path/to/assembly-viewer.html]      (default: assembly-viewer.html)
+//   node tools/e2e.mjs [path/to/assembly-viewer.html] [path/to/viewer-with-several-ligands.html]
 //
 // Drives the viewer in headless Chromium, checks the numbers that matter (fit statistics, ligand pose,
-// split, magnets, exported STL files) and fails on any console error. CHROMIUM=/path/to/chrome overrides
-// the browser binary.
+// split, magnets, exported STL files) and fails on any console error. With a second argument (a viewer
+// built from tests/fixtures/multiligand.blob) a second page checks the multi-ligand behaviour.
+// CHROMIUM=/path/to/chrome overrides the browser binary.
 import puppeteer from 'puppeteer-core';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 
 const html = path.resolve(process.argv[2] || 'assembly-viewer.html');
+const multiHtml = process.argv[3] ? path.resolve(process.argv[3]) : null;
 const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-e2e-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
@@ -24,27 +26,40 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 900 });
 const errors = [];
-page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+const watch = (pg, sink) => {
+  pg.on('pageerror', (e) => sink.push('pageerror: ' + e.message));
+  pg.on('console', (m) => { if (m.type() === 'error') sink.push('console: ' + m.text()); });
+};
+watch(page, errors);
 const cdp = await browser.target().createCDPSession();
 await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
 
-const setRange = (id, v) => page.evaluate((id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, id, v);
-const click = (id) => page.evaluate((id) => document.getElementById(id).click(), id);
-const setChk = (id, v) => page.evaluate((id, v) => { const el = document.getElementById(id); if (el.checked !== v) el.click(); }, id, v);
-const text = (id) => page.evaluate((id) => document.getElementById(id).textContent, id);
-const snap = () => page.evaluate(() => {
-  const a = window.__asm, S = a.S, p = a.LIG.geo.attributes.position.array, n = a.LIG.n;
+const setRange = (id, v, pg = page) => pg.evaluate((id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, id, v);
+const click = (id, pg = page) => pg.evaluate((id) => document.getElementById(id).click(), id);
+const clickSel = (sel, pg = page) => pg.evaluate((sel) => document.querySelector(sel).click(), sel);
+const setChk = (id, v, pg = page) => pg.evaluate((id, v) => { const el = document.getElementById(id); if (el.checked !== v) el.click(); }, id, v);
+const text = (id, pg = page) => pg.evaluate((id) => document.getElementById(id).textContent, id);
+// centre and size of ligand k from its current geometry
+const ligGeo = (k, pg = page) => pg.evaluate((k) => {
+  const L = window.__asm.LIGS[k], p = L.geo.attributes.position.array, n = L.n;
+  let cx = 0, cy = 0, cz = 0, r2 = 0;
+  for (let i = 0; i < n; i++) { cx += p[3 * i]; cy += p[3 * i + 1]; cz += p[3 * i + 2]; }
+  cx /= n; cy /= n; cz /= n;
+  for (let i = 0; i < n; i++) r2 += (p[3 * i] - cx) ** 2 + (p[3 * i + 1] - cy) ** 2 + (p[3 * i + 2] - cz) ** 2;
+  return { centroid: [cx, cy, cz], rms: Math.sqrt(r2 / n) };
+}, k);
+const snap = (pg = page) => pg.evaluate(() => {
+  const a = window.__asm, S = a.S, L = a.LIGS[0], st = S.ligands[0], p = L.geo.attributes.position.array, n = L.n;
   let cx = 0, cy = 0, cz = 0, r2 = 0;
   for (let i = 0; i < n; i++) { cx += p[3 * i]; cy += p[3 * i + 1]; cz += p[3 * i + 2]; }
   cx /= n; cy /= n; cz /= n;
   for (let i = 0; i < n; i++) r2 += (p[3 * i] - cx) ** 2 + (p[3 * i + 1] - cy) ** 2 + (p[3 * i + 2] - cz) ** 2;
   return {
-    pose: S.pose.t.concat(S.pose.r), centroid: [cx, cy, cz], rms: Math.sqrt(r2 / n),
+    pose: st.pose.t.concat(st.pose.r), centroid: [cx, cy, cz], rms: Math.sqrt(r2 / n),
     minClear: a.stats.minClear, contact: a.stats.contact, buried: a.stats.buried, path: a.stats.path,
-    pocket: S.pocketOffset, ligOff: S.ligOffset, splitOn: S.split.on, holes: S.holes, faceDown: S.faceDown,
+    pocket: S.pocketOffset, ligOff: st.offset, splitOn: S.split.on, holes: S.holes, faceDown: S.faceDown,
     holeDepth: S.holeDepth, holeGap: S.holeGap, magnets: S.magnets.length,
-    names: [a.META.receptor.name, a.META.ligand.name], nVerts: [a.REC.n, a.LIG.n],
+    names: [a.META.receptor.name, L.meta.name], nVerts: [a.REC.n, L.n], nLig: a.LIGS.length,
   };
 });
 async function waitFiles(re, count) {
@@ -79,6 +94,27 @@ function analyse(t) {
   for (const c of edges.values()) if (c % 2) open++;
   return { nT, vol, open, z0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, inward };
 }
+// connected pieces of a closed triangle soup (shared edges), largest first
+const components = (t) => {
+  const nT = t.length / 9, key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
+  const parent = new Int32Array(nT);
+  for (let i = 0; i < nT; i++) parent[i] = i;
+  const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  const first = new Map(), vol = new Map();
+  for (let i = 0; i < nT; i++) {
+    const k = [key(9 * i), key(9 * i + 3), key(9 * i + 6)];
+    for (let e = 0; e < 3; e++) {
+      const p = k[e], q = k[(e + 1) % 3], u = p < q ? p + '>' + q : q + '>' + p, f = first.get(u);
+      if (f === undefined) first.set(u, i); else { const a = find(i), b = find(f); if (a !== b) parent[a] = b; }
+    }
+  }
+  for (let i = 0; i < nT; i++) {          // volumes, once every union is known
+    const o = 9 * i, v = (t[o] * (t[o + 4] * t[o + 8] - t[o + 5] * t[o + 7]) + t[o + 1] * (t[o + 5] * t[o + 6] - t[o + 3] * t[o + 8]) + t[o + 2] * (t[o + 3] * t[o + 7] - t[o + 4] * t[o + 6])) / 6;
+    const r = find(i);
+    vol.set(r, (vol.get(r) || 0) + v);
+  }
+  return [...vol.values()].filter((v) => v >= 1e-3).sort((a, b) => b - a);
+};
 
 try {
   await page.goto('file://' + html, { waitUntil: 'load' });
@@ -89,7 +125,7 @@ try {
   // ---- fit, as exported by the data pipeline ------------------------------------------
   await click('b-fit-reset');
   const s0 = await snap();
-  check('receptor and ligand come from the bundle', s0.names[0] === '6W63' && s0.names[1] === 'X77' && s0.nVerts[0] === 74153 && s0.nVerts[1] === 2453, s0.names.join('/') + ' ' + s0.nVerts.join('/'));
+  check('receptor and ligand come from the bundle', s0.names[0] === '6W63' && s0.names[1] === 'X77' && s0.nVerts[0] === 74153 && s0.nVerts[1] === 2453 && s0.nLig === 1, s0.names.join('/') + ' ' + s0.nVerts.join('/'));
   check('raw fit: minimum clearance -0.68 mm', near(s0.minClear, -0.6793, 0.005), s0.minClear.toFixed(4));
   check('raw fit: contact / buried fractions', near(s0.contact, 0.621, 0.01) && near(s0.buried, 0.878, 0.01), s0.contact.toFixed(3) + ' / ' + s0.buried.toFixed(3));
   check('ligand sits at the crystallographic position', near(s0.centroid[0], 3.042, 0.01) && near(s0.centroid[1], 2.219, 0.01) && near(s0.centroid[2], 18.928, 0.01), s0.centroid.map((v) => v.toFixed(3)).join(', '));
@@ -108,26 +144,6 @@ try {
   check('pose reset restores the original fit', near(s3.minClear, s0.minClear, 1e-6) && near(s3.centroid[0], s0.centroid[0], 1e-6), s3.minClear.toFixed(4));
 
   // ---- fragment detection must agree with the exported solid -------------------------------
-  const components = (t) => {
-    const nT = t.length / 9, key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
-    const parent = new Int32Array(nT);
-    for (let i = 0; i < nT; i++) parent[i] = i;
-    const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
-    const first = new Map(), vol = new Map();
-    for (let i = 0; i < nT; i++) {
-      const k = [key(9 * i), key(9 * i + 3), key(9 * i + 6)];
-      for (let e = 0; e < 3; e++) {
-        const p = k[e], q = k[(e + 1) % 3], u = p < q ? p + '>' + q : q + '>' + p, f = first.get(u);
-        if (f === undefined) first.set(u, i); else { const a = find(i), b = find(f); if (a !== b) parent[a] = b; }
-      }
-    }
-    for (let i = 0; i < nT; i++) {          // volumes, once every union is known
-      const o = 9 * i, v = (t[o] * (t[o + 4] * t[o + 8] - t[o + 5] * t[o + 7]) + t[o + 1] * (t[o + 5] * t[o + 6] - t[o + 3] * t[o + 8]) + t[o + 2] * (t[o + 3] * t[o + 7] - t[o + 4] * t[o + 6])) / 6;
-      const r = find(i);
-      vol.set(r, (vol.get(r) || 0) + v);
-    }
-    return [...vol.values()].filter((v) => v >= 1e-3).sort((a, b) => b - a);
-  };
   const fragPlanes = [{ p: '0' }, { p: '1' }, { az: Math.atan2(-0.345, -0.045) * 180 / Math.PI, el: Math.asin(-0.938) * 180 / Math.PI }];
   for (const [i, pl] of fragPlanes.entries()) {
     await page.evaluate((pl) => {
@@ -164,7 +180,7 @@ try {
 
   // ---- magnets and pockets --------------------------------------------------------------
   const pt = await page.evaluate(() => {
-    const a = window.__asm, n = a.splitN(), d = a.splitD(), c = a.LIG.c;
+    const a = window.__asm, n = a.splitN(), d = a.splitD(), c = a.LIGS[0].c;
     const l = Math.hypot(n.x, n.y), t1 = { x: n.y / l, y: -n.x / l, z: 0 };
     const t2 = { x: n.y * t1.z - n.z * t1.y, y: n.z * t1.x - n.x * t1.z, z: n.x * t1.y - n.y * t1.x };
     const k = d - (c.x * n.x + c.y * n.y + c.z * n.z), base = { x: c.x + n.x * k, y: c.y + n.y * k, z: c.z + n.z * k };
@@ -190,6 +206,9 @@ try {
   await click('b-stl-rec');
   let f = await waitFiles(/^receptor_6w63_fit_.*\.stl$/, 1);
   fs.renameSync(path.join(dl, f[0]), path.join(dl, 'whole.stl'));
+  await clickSel('#lig-export [data-k="0"]');
+  f = await waitFiles(/^ligand_x77_fit_.*\.stl$/, 1);
+  check('ligand STL export', analyse(readSTL(path.join(dl, f[0]))).nT === 4902, f[0]);
   await setChk('c-holes', false);
   await exportBoth();
   f = await waitFiles(/^receptor_6w63_half[AB]_facedown_.*\.stl$/, 2);
@@ -214,7 +233,7 @@ try {
   await click('b-config');
   f = await waitFiles(/^asm-config\.json$/, 1);
   const cfg = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
-  check('config carries pose, fit, magnets and pocket settings', cfg.pose && cfg.fit && cfg.magnets.length === 2 && cfg.holes && cfg.holes.depth_mm === 2 && cfg.holes.gap_mm === 0.15 && cfg.holes.enabled === true && cfg.holes.face_down === true, JSON.stringify(cfg.holes));
+  check('config carries pose, fit, magnets and pocket settings', cfg.pose && cfg.fit && cfg.ligands.length === 1 && cfg.ligands[0].name === 'X77' && cfg.magnets.length === 2 && cfg.holes && cfg.holes.depth_mm === 2 && cfg.holes.gap_mm === 0.15 && cfg.holes.enabled === true && cfg.holes.face_down === true, JSON.stringify(cfg.holes));
   await setRange('r-px', 1); await setChk('c-holes', false); await setRange('r-hd', 4);
   const input = await page.$('#f-config');
   await input.uploadFile(path.join(dl, f[0]));
@@ -229,8 +248,94 @@ try {
     const s7 = await snap();
     check('reloading the bundle resets the session', s7.magnets === 0 && !s7.splitOn && s7.pocket === 0 && near(s7.minClear, s0.minClear, 1e-6) && s7.names[0] === '6W63', 'magnets ' + s7.magnets + ' clear ' + s7.minClear.toFixed(4));
   } else console.log('skip  runtime model loading (loadBundle not implemented)');
-
   check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+
+  // ---- several ligands (second page, viewer built from tests/fixtures/multiligand.blob) ----
+  if (multiHtml) {
+    const p2 = await browser.newPage(), errors2 = [];
+    await p2.setViewport({ width: 1440, height: 900 });
+    watch(p2, errors2);
+    await p2.goto('file://' + multiHtml, { waitUntil: 'load' });
+    await p2.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+    const m0 = await p2.evaluate(() => {
+      const a = window.__asm;
+      return {
+        n: a.LIGS.length, names: a.LIGS.map((L) => L.meta.name), roles: a.LIGS.map((L) => L.meta.role), verts: a.LIGS.map((L) => L.n),
+        clear: a.stats.lig.map((o) => o.minClear), worst: a.stats.minClear, sel: a.S.sel,
+        rows: document.querySelectorAll('#lig-list .lig-row').length, chips: document.querySelectorAll('#lig-chips button').length,
+        buttons: Array.from(document.querySelectorAll('#lig-export button')).map((b) => b.dataset.k).join(','),
+        title: document.title, tableHidden: document.getElementById('lig-table').hidden,
+      };
+    });
+    check('two ligands: names, roles and sizes', m0.n === 2 && m0.names.join() === 'X77,SPH' && m0.roles.join() === '配体,辅因子' && m0.verts.join() === '2453,162', m0.names.join('/') + ' ' + m0.roles.join('/') + ' ' + m0.verts.join('/'));
+    check('two ligands: clearances are tracked per ligand and the worst is shown', near(m0.clear[0], -0.680, 0.005) && near(m0.clear[1], 1.465, 0.01) && near(m0.worst, m0.clear[0], 1e-9), m0.clear.map((v) => v.toFixed(3)).join(' / '));
+    check('two ligands: list, chips, table and export buttons', m0.rows === 2 && m0.chips === 2 && m0.buttons === '0,1,all' && !m0.tableHidden && m0.title.includes('X77') && m0.title.includes('SPH'), m0.buttons + ' | ' + m0.title);
+
+    // the sliders act on the selected ligand; switching must not move the plane or the magnets on it
+    const g0 = await ligGeo(0, p2), g1 = await ligGeo(1, p2);
+    await clickSel('#split-presets [data-p="0"]', p2);
+    await p2.evaluate(() => {
+      const a = window.__asm, n = a.splitN(), c = a.LIGS[0].c, l = Math.hypot(n.x, n.y), t1 = { x: n.y / l, y: -n.x / l, z: 0 };
+      const t2 = { x: n.y * t1.z - n.z * t1.y, y: n.z * t1.x - n.x * t1.z, z: n.x * t1.y - n.y * t1.x }, k = a.splitD() - (c.x * n.x + c.y * n.y + c.z * n.z);
+      a.addPlanePair(a.V3(c.x + n.x * k + t1.x * 6 + t2.x * 4, c.y + n.y * k + t1.y * 6 + t2.y * 4, c.z + n.z * k + t1.z * 6 + t2.z * 4));
+      a.refresh();
+    });
+    const fixed = () => p2.evaluate(() => { const a = window.__asm; return { d: a.splitD(), off: a.S.split.off, mag: a.S.magnets.map((m) => m.group.position.toArray()) }; });
+    const f0 = await fixed();
+    await p2.evaluate(() => window.__asm.selectLigand(1));
+    await setRange('r-px', 1, p2);
+    const g0b = await ligGeo(0, p2), g1b = await ligGeo(1, p2), f1 = await fixed();
+    const sel = await p2.evaluate(() => ({ sel: window.__asm.S.sel, pose0: window.__asm.S.ligands[0].pose.t[0], magnets: window.__asm.S.magnets.length }));
+    check('selection: the pose slider moves only the selected ligand', near(g1b.centroid[0] - g1.centroid[0], 1, 0.005) && near(g0b.centroid[0], g0.centroid[0], 1e-6) && sel.sel === 1 && sel.pose0 === 0, (g1b.centroid[0] - g1.centroid[0]).toFixed(4));
+    const moved = Math.max(Math.abs(f1.d - f0.d), ...f1.mag.flatMap((p, i) => p.map((v, j) => Math.abs(v - f0.mag[i][j]))));
+    check('selection: the split plane and its magnets stay where they are', sel.magnets === 2 && f1.off === f0.off && moved < 1e-9, 'largest movement ' + moved.toExponential(1) + ' A');
+    const fl = await p2.evaluate(() => {
+      const a = window.__asm, d0 = a.splitD(), f = a.stats.fracA;
+      document.querySelector('#split-presets [data-p="flip"]').click();
+      return { sum: a.splitD() + d0, frac: a.stats.fracA + f };
+    });
+    check('flip: the same plane seen from the other side', near(fl.sum, 0, 1e-9) && near(fl.frac, 1, 1e-9), 'd + d(flipped) = ' + fl.sum.toExponential(1));
+    await clickSel('#split-presets [data-p="0"]', p2);
+    await setRange('r-px', 0, p2);
+    await p2.evaluate(() => window.__asm.selectLigand(0));
+
+    // split: every ligand is checked; a plane through the second ligand's centre is reported as cutting it
+    await clickSel('#split-presets [data-p="0"]', p2);
+    const sp = await p2.evaluate(() => ({ on: window.__asm.S.split.on, lig: window.__asm.stats.lig.map((o) => ({ insertable: o.insertable, cut: o.cut, side: o.side, path: o.path })), hint: document.getElementById('h-lig').textContent, verdict: document.querySelector('#v-path .v').textContent }));
+    // the plane passes through the selected ligand by construction; that is not reported, and here it does not touch the other one
+    check('split: both ligands insertable, nothing to report', sp.on && sp.lig.every((o) => o.insertable) && sp.lig[0].cut && !sp.lig[1].cut && sp.lig[0].side === 'A' && sp.hint === '' && sp.verdict === '间隙不足', JSON.stringify(sp.lig.map((o) => [o.insertable, o.cut, o.side])));
+    const through = await p2.evaluate(() => {
+      const a = window.__asm, n = a.splitN(), c0 = a.LIGS[0].c, c1 = a.LIGS[1].c;
+      a.S.split.off = ((c1.x - c0.x) * n.x + (c1.y - c0.y) * n.y + (c1.z - c0.z) * n.z) * a.S.scale;
+      a.refresh();
+      return { cut: a.stats.lig[1].cut, hint: document.getElementById('h-lig').textContent };
+    });
+    check('split: a plane through the second ligand is reported', through.cut && through.hint.includes('切面穿过') && through.hint.includes('SPH'), through.hint);
+    await clickSel('#split-presets [data-p="0"]', p2);
+
+    // exports
+    for (const k of ['0', '1', 'all']) await clickSel('#lig-export [data-k="' + k + '"]', p2);
+    const names = [/^ligand_x77_fit_.*\.stl$/, /^ligand_sph_fit_.*\.stl$/, /^ligands_all_fit_.*\.stl$/];
+    const counts = [];
+    for (const re of names) { const x = await waitFiles(re, 1); counts.push(analyse(readSTL(path.join(dl, x[0]))).nT); }
+    check('exports: one STL per ligand and all of them together', counts.join() === '4902,320,5222', counts.join(' / '));
+
+    // configuration round trip with two ligands
+    fs.rmSync(path.join(dl, 'asm-config.json'), { force: true });
+    await p2.evaluate(() => window.__asm.selectLigand(1));
+    await setRange('r-px', 1, p2);
+    await click('b-config', p2);
+    const cf = await waitFiles(/^asm-config\.json$/, 1);
+    const cfg2 = JSON.parse(fs.readFileSync(path.join(dl, cf[0]), 'utf8'));
+    check('config: per-ligand fit, pose and selection', cfg2.ligands.length === 2 && cfg2.ligands[1].name === 'SPH' && cfg2.ligands[1].pose.translate_mm[0] === 1 && cfg2.ligands[0].pose.translate_mm[0] === 0 && cfg2.selected === 1, JSON.stringify(cfg2.ligands.map((l) => l.pose.translate_mm)));
+    await setRange('r-px', 0, p2);
+    await p2.evaluate(() => window.__asm.selectLigand(0));
+    await (await p2.$('#f-config')).uploadFile(path.join(dl, cf[0]));
+    await sleep(1500);
+    const back = await p2.evaluate(() => { const S = window.__asm.S; return { sel: S.sel, t0: S.ligands[0].pose.t[0], t1: S.ligands[1].pose.t[0] }; });
+    check('config: importing restores both poses and the selection', back.sel === 1 && back.t1 === 1 && back.t0 === 0, JSON.stringify(back));
+    check('two ligands: no console errors', errors2.length === 0, errors2.slice(0, 3).join(' | '));
+  } else console.log('skip  multi-ligand checks (no second viewer given)');
 } catch (err) {
   failed++;
   console.log('FAIL  test run aborted: ' + (err && err.stack ? err.stack : err));

@@ -6,7 +6,7 @@ import { halfFragments } from '../core/fragments.js';
 let fragKey = '', fragTimer = 0;
 const frag = { A: null, B: null };
 export function syncFragments() {
-  const sp = S.split, key = sp.on ? [sp.az, sp.el, sp.off, S.scale, S.pocketOffset].join('|') : '';
+  const sp = S.split, key = sp.on ? [sp.az, sp.el, sp.off, S.scale, S.pocketOffset, sp.anchor ? sp.anchor.join(',') : ''].join('|') : '';
   if (key === fragKey) return;
   fragKey = key;
   frag.A = frag.B = null;

@@ -1,8 +1,7 @@
 // Save the current view as a PNG with a caption bar.
 import { $, download } from './dom.js';
-import { S } from '../core/state.js';
-import { META } from '../core/ctx.js';
-import { stats } from '../core/state.js';
+import { S, stats } from '../core/state.js';
+import { META, LIGS } from '../core/ctx.js';
 import { num, sgn, slug } from '../core/util.js';
 import { renderNow } from '../scene/renderer.js';
 
@@ -19,9 +18,10 @@ export function screenshot() {
   g.drawImage(src, 0, 0);
   g.fillStyle = '#121519'; g.fillRect(0, h, w, bar);
   g.textBaseline = 'middle';
+  const names = LIGS.map((L) => String(L.meta.name));
   g.fillStyle = '#ffb224'; g.font = '600 ' + Math.round(13 * k) + 'px sans-serif';
-  g.fillText(META.receptor.name + ' · ' + META.ligand.name + ' 装配检具', 14 * k, h + bar / 2);
+  g.fillText(META.receptor.name + ' · ' + names.join('、') + ' 装配检具', 14 * k, h + bar / 2);
   g.fillStyle = '#9ba3ae'; g.textAlign = 'right';
   g.fillText('1 Å = ' + num(S.scale, 2) + ' mm · 最小间隙 ' + sgn(stats.minClear, 2) + ' mm · ' + $('#v-path .v').textContent + ' · 磁铁 ' + S.magnets.length + ' 个', w - 14 * k, h + bar / 2);
-  c.toBlob((b) => download(b, 'asm-' + slug(META.receptor.name) + '-' + slug(META.ligand.name) + '.png'), 'image/png');
+  c.toBlob((b) => download(b, 'asm-' + slug(META.receptor.name) + '-' + names.map(slug).join('-') + '.png'), 'image/png');
 }

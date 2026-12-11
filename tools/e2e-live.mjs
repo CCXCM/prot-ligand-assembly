@@ -1,9 +1,10 @@
 // Live end-to-end check: the real asmfit server and the real viewer, driven through the upload form.
 //
-//   node tools/e2e-live.mjs [path/to/assembly-viewer.html]
+//   node tools/e2e-live.mjs [path/to/assembly-viewer.html] [--multi RECEPTOR LIGAND1 LIGAND2]
 //
 // Starts `python3 -m asmfit serve`, uploads receptor and ligand meshes extracted from
 // tests/fixtures/6w63-x77.blob, waits for the model to load and checks what the viewer shows.
+// With --multi it also uploads a real complex with two ligands through a two-row form.
 // Needs python3 with numpy and scipy; takes about a minute (the receptor distance field is the slow part).
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
@@ -13,7 +14,11 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const html = path.resolve(process.argv[2] || path.join(root, 'assembly-viewer.html'));
+const args = process.argv.slice(2);
+const multiAt = args.indexOf('--multi');
+const multi = multiAt >= 0 ? args.slice(multiAt + 1, multiAt + 4).map((f) => path.resolve(f)) : null;
+if (multiAt >= 0) args.splice(multiAt);
+const html = path.resolve(args[0] || path.join(root, 'assembly-viewer.html'));
 const port = 8700 + Math.floor(Math.random() * 200);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-live-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -70,13 +75,46 @@ try {
   const m = await page.evaluate(() => {
     const a = window.__asm;
     return { names: [a.META.receptor.name, a.META.ligand.name], found: a.META.alignment.found, verts: [a.REC.n, a.LIG.n],
-      minClear: a.stats.minClear, title: document.title, hint: document.body.innerText.includes('没有找到配体拷贝'), status: document.getElementById('server-status').textContent };
+      minClear: a.stats.minClear, title: document.title, hint: document.body.innerText.includes('没有找到'), status: document.getElementById('server-status').textContent };
   });
   check('names typed into the form reach the model', m.names[0] === '6W63' && m.names[1] === 'X77' && m.title.includes('6W63') && m.title.includes('X77'), m.names.join('/') + ' | ' + m.title);
   check('meshes are the uploaded ones', m.verts[0] === 74153 && m.verts[1] === 2453, m.verts.join('/'));
-  check('no ligand copy in the receptor file: ligand kept at file coordinates, viewer says so', m.found === false && m.hint && m.status.includes('没有找到配体拷贝'), 'found=' + m.found);
+  check('no ligand copy in the receptor file: ligand kept at file coordinates, viewer says so', m.found === false && m.hint && m.status.includes('没有找到'), 'found=' + m.found);
   check('fit numbers match the embedded model', Math.abs(m.minClear + 0.6793) < 0.01, m.minClear.toFixed(4));
   check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+
+  // ---- a real complex with two ligands (--multi) ---------------------------------------
+  if (multi) {
+    const errors2 = [];
+    const p2 = await browser.newPage();
+    await p2.setViewport({ width: 1440, height: 900 });
+    p2.on('pageerror', (e) => errors2.push('pageerror: ' + e.message));
+    p2.on('console', (m) => { if (m.type() === 'error') errors2.push('console: ' + m.text()); });
+    await p2.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
+    await p2.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+    const stems = multi.slice(1).map((f) => path.basename(f).replace(/\.[^.]+$/, '').toUpperCase());
+    await p2.click('#b-add-lig');
+    const rows = await p2.$$('#lig-rows .lig-form');
+    await (await p2.$('#f-rec-model')).uploadFile(multi[0]);
+    await (await rows[0].$('.f-lig-model')).uploadFile(multi[1]);
+    await (await rows[1].$('.f-lig-model')).uploadFile(multi[2]);
+    for (const [i, role] of [[0, '配体'], [1, '辅因子']]) {
+      await rows[i].$eval('.in-lig-name', (el, v) => { el.value = v; }, stems[i]);
+      await rows[i].$eval('.in-lig-role', (el, v) => { el.value = v; }, role);
+    }
+    await p2.click('#b-server-prepare');
+    let st2 = '';
+    for (let t = 0; t < 1200 && !st2.includes('已载入') && !/失败|错误/.test(st2); t++) { await sleep(500); st2 = await p2.evaluate(() => document.getElementById('server-status').textContent); }
+    const two = await p2.evaluate(() => {
+      const a = window.__asm;
+      return { names: a.LIGS.map((L) => L.meta.name), roles: a.LIGS.map((L) => L.meta.role), verts: a.LIGS.map((L) => L.n), found: a.LIGS.map((L) => L.meta.alignment.found),
+        clear: a.stats.lig.map((o) => o.minClear), status: document.getElementById('server-status').textContent, rows: document.querySelectorAll('#lig-list .lig-row').length, sub: document.getElementById('brand-sub').textContent };
+    });
+    check('two ligands: upload, prepare and load finish', st2.includes('已载入'), st2.slice(0, 80));
+    check('two ligands: names and roles from the form', two.names.join() === stems.join() && two.roles.join() === '配体,辅因子' && two.rows === 2, two.names.join('/') + ' ' + two.roles.join('/'));
+    check('two ligands: each keeps its own clearance and the status names both', two.clear.length === 2 && two.clear.every((v) => typeof v === 'number') && two.status.includes(stems[0]) && two.status.includes(stems[1]), two.clear.map((v) => v.toFixed(3)).join(' / '));
+    check('two ligands: no console errors', errors2.length === 0, errors2.slice(0, 3).join(' | '));
+  }
 } catch (err) {
   failed++;
   console.log('FAIL  run aborted: ' + (err && err.stack ? err.stack : err));

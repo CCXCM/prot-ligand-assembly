@@ -1,9 +1,10 @@
 // End-to-end test for the server-mode import form.
 //
-//   node tools/e2e-server.mjs [path/to/assembly-viewer.html] [path/to/model-data.blob]
+//   node tools/e2e-server.mjs [path/to/assembly-viewer.html] [path/to/model-data.blob] [path/to/multiligand.blob]
 //
 // Starts tools/mock-server.mjs on a free port, drives the server import form in headless Chromium,
 // then checks the failure path (the mock is told to fail /api/prepare) leaves the previous model loaded.
+// With a third file (a bundle with several ligands) a second mock serves a two-row form.
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +13,7 @@ import { startMockServer } from './mock-server.mjs';
 
 const html = path.resolve(process.argv[2] || 'assembly-viewer.html');
 const blob = path.resolve(process.argv[3] || 'out/model-data.blob');
+const multiBlob = process.argv[4] ? path.resolve(process.argv[4]) : null;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-server-e2e-'));
 let failed = 0;
 const check = (name, ok, detail = '') => { if (!ok) failed++; console.log((ok ? 'ok   ' : 'FAIL ') + name + (detail ? '  [' + detail + ']' : '')); };
@@ -38,8 +40,16 @@ function watchErrors(page, sink) {
   page.on('pageerror', (e) => sink.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') sink.push('console: ' + m.text()); });
 }
+async function open(browser, url, errors) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1440, height: 900 });
+  watchErrors(page, errors);
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+  return page;
+}
 
-let mock = null, browser = null;
+let mock = null, mock2 = null, browser = null;
 try {
   mock = await startMockServer({ port: 0, htmlPath: html, blobPath: blob });
   const health = await (await fetch(mock.url + 'api/health')).json();
@@ -55,12 +65,7 @@ try {
 
   // ---- happy path -------------------------------------------------------------------
   const errors = [];
-  const page = await browser.newPage();
-  await page.setViewport({ width: 1440, height: 900 });
-  watchErrors(page, errors);
-  await page.goto(mock.url, { waitUntil: 'load' });
-  await page.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
-
+  const page = await open(browser, mock.url, errors);
   const ui = await page.evaluate(() => {
     const block = document.getElementById('server-import-block');
     const form = document.getElementById('server-import');
@@ -72,6 +77,7 @@ try {
       blobHidden: document.getElementById('b-blob').hidden,
       blobGroupHidden: document.getElementById('blob-import').hidden,
       required: document.getElementById('f-rec-model').required && document.getElementById('f-lig-model').required,
+      rows: document.querySelectorAll('#lig-rows .lig-form').length,
       placeholder: document.getElementById('in-rec-name').placeholder,
       units: Array.from(document.querySelectorAll('#s-units option')).map((o) => o.value + ':' + o.textContent).join(','),
       button: document.getElementById('b-server-prepare').textContent.trim(),
@@ -79,11 +85,11 @@ try {
   });
   check('server mode: form visible below the model heading', ui.flag && !ui.blockHidden && ui.visible && ui.heading.includes('导入受体 / 配体模型'), ui.heading);
   check('server mode: .blob button in the DOM but hidden', ui.blobHidden && ui.blobGroupHidden);
-  check('server mode: fields and units', ui.required && ui.placeholder === '默认取文件名' && ui.units === 'auto:自动,angstrom:Å,mm:mm' && ui.button === '生成并载入', ui.units + ' / ' + ui.button);
+  check('server mode: one ligand row, fields and units', ui.rows === 1 && ui.required && ui.placeholder === '默认取文件名' && ui.units === 'auto:自动,angstrom:Å,mm:mm' && ui.button === '生成并载入', ui.units + ' / ' + ui.button);
 
   await page.click('#b-server-prepare');
-  await page.waitForFunction(() => document.getElementById('server-status').textContent.includes('请选择受体和配体模型文件'), { timeout: 5000 });
-  check('missing files: status line asks for both files', true);
+  await page.waitForFunction(() => document.getElementById('server-status').textContent.includes('请选择受体模型和每个配体的模型文件'), { timeout: 5000 });
+  check('missing files: status line asks for the files', true);
 
   await chooseFiles(page);
   await typeNames(page, REC_NAME, LIG_NAME);
@@ -95,11 +101,14 @@ try {
     state: document.getElementById('server-status').dataset.s,
     receptor: window.__asm.META.receptor.name,
     ligand: window.__asm.META.ligand.name,
+    n: window.__asm.LIGS.length,
     ready: window.__asm.ready,
     partReceptor: document.getElementById('part-rec').textContent,
     buttonDisabled: document.getElementById('b-server-prepare').disabled,
   }));
-  check('server import: names typed into the form are in the bundle', loaded.receptor === REC_NAME && loaded.ligand === LIG_NAME, loaded.receptor + ' / ' + loaded.ligand);
+  const posted = mock.lastPrepare();
+  check('server import: names typed into the form are in the bundle', loaded.receptor === REC_NAME && loaded.ligand === LIG_NAME && loaded.n === 1, loaded.receptor + ' / ' + loaded.ligand);
+  check('server import: the request carries a one-entry ligand list', posted && Array.isArray(posted.ligands) && posted.ligands.length === 1 && posted.ligands[0].name === LIG_NAME && posted.units === 'angstrom', JSON.stringify(posted && posted.ligands));
   check('server import: status line reports the loaded model',
     loaded.status.includes('已载入：' + REC_NAME + ' / ' + LIG_NAME) && loaded.status.includes('个顶点') && loaded.state === 'ok',
     loaded.status.slice(0, 70));
@@ -109,11 +118,7 @@ try {
   // ---- prepare failure keeps the current model ---------------------------------------
   mock.setFailPrepare(true);
   const errors2 = [];
-  const page2 = await browser.newPage();
-  await page2.setViewport({ width: 1440, height: 900 });
-  watchErrors(page2, errors2);
-  await page2.goto(mock.url, { waitUntil: 'load' });
-  await page2.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+  const page2 = await open(browser, mock.url, errors2);
   const before = await page2.evaluate(() => ({ receptor: window.__asm.META.receptor.name, ligand: window.__asm.META.ligand.name }));
   await chooseFiles(page2);
   await typeNames(page2, 'FailRec', 'FailLig');
@@ -139,11 +144,7 @@ try {
   mock.setFailPrepare(false);
   mock.setAlignmentFound(false);
   const errors3 = [];
-  const page3 = await browser.newPage();
-  await page3.setViewport({ width: 1440, height: 900 });
-  watchErrors(page3, errors3);
-  await page3.goto(mock.url, { waitUntil: 'load' });
-  await page3.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+  const page3 = await open(browser, mock.url, errors3);
   await chooseFiles(page3);
   await typeNames(page3, 'NoCopyRec', 'NoCopyLig');
   await page3.click('#b-server-prepare');
@@ -153,15 +154,56 @@ try {
     receptor: window.__asm.META.receptor.name,
   }));
   check('alignment not found: extra hint line in the status',
-    noCopy.status.includes('没有找到配体拷贝') && noCopy.status.includes('配体位姿') && noCopy.receptor === 'NoCopyRec',
+    noCopy.status.includes('没有找到NoCopyLig的拷贝') && noCopy.status.includes('配体位姿') && noCopy.receptor === 'NoCopyRec',
     noCopy.status.slice(-40));
   check('alignment not found: no console errors', errors3.length === 0, errors3.slice(0, 3).join(' | '));
+
+  // ---- two ligand rows against a bundle with several ligands --------------------------
+  if (multiBlob) {
+    mock2 = await startMockServer({ port: 0, htmlPath: html, blobPath: multiBlob });
+    const errors4 = [];
+    const page4 = await open(browser, mock2.url, errors4);
+    const rowState = () => page4.evaluate(() => ({
+      rows: document.querySelectorAll('#lig-rows .lig-form').length,
+      del: Array.from(document.querySelectorAll('#lig-rows .b-del-lig')).map((b) => b.hidden),
+      labels: Array.from(document.querySelectorAll('#lig-rows .lig-form .row:first-child label')).map((l) => l.textContent),
+    }));
+    const r0 = await rowState();
+    await page4.click('#b-add-lig');
+    const r1 = await rowState();
+    check('two ligand rows: add button creates a second row with a delete button', r0.rows === 1 && r0.del.join() === 'true' && r1.rows === 2 && r1.del.join() === 'false,false' && r1.labels.join() === '配体 1,配体 2', r1.labels.join(' / '));
+    const rows = await page4.$$('#lig-rows .lig-form');
+    await (await page4.$('#f-rec-model')).uploadFile(recFile);
+    await (await rows[0].$('.f-lig-model')).uploadFile(ligFile);
+    await (await rows[1].$('.f-lig-model')).uploadFile(licFile);
+    await rows[0].$eval('.in-lig-name', (el) => { el.value = 'MultiA'; });
+    await rows[0].$eval('.in-lig-role', (el) => { el.value = '药物'; });
+    await rows[1].$eval('.in-lig-name', (el) => { el.value = 'MultiB'; });
+    await rows[1].$eval('.in-lig-role', (el) => { el.value = '辅因子'; });
+    await page4.click('#b-server-prepare');
+    await page4.waitForFunction(() => document.getElementById('server-status').textContent.includes('已载入'), { timeout: 120000 });
+    const two = await page4.evaluate(() => ({
+      names: window.__asm.LIGS.map((L) => L.meta.name), roles: window.__asm.LIGS.map((L) => L.meta.role),
+      status: document.getElementById('server-status').textContent,
+      rows: document.querySelectorAll('#lig-list .lig-row').length,
+    }));
+    const sent = mock2.lastPrepare();
+    check('two ligand rows: both ligands are loaded with their names and roles',
+      two.names.join() === 'MultiA,MultiB' && two.roles.join() === '药物,辅因子' && two.rows === 2 && two.status.includes('MultiA') && two.status.includes('MultiB'),
+      two.names.join('/') + ' ' + two.roles.join('/'));
+    check('two ligand rows: the request lists both ligands', sent && sent.ligands.length === 2 && sent.ligands[0].name === 'MultiA' && sent.ligands[1].role === '辅因子' && typeof sent.ligands[0].file === 'string', JSON.stringify(sent && sent.ligands.map((l) => [l.name, l.role])));
+    await (await rows[1].$('.b-del-lig')).click();
+    const r2 = await rowState();
+    check('two ligand rows: deleting a row leaves one', r2.rows === 1 && r2.del.join() === 'true' && r2.labels.join() === '配体模型', r2.labels.join(' / '));
+    check('two ligand rows: no console errors', errors4.length === 0, errors4.slice(0, 3).join(' | '));
+  } else console.log('skip  two-ligand form (no multi-ligand bundle given)');
 } catch (err) {
   failed++;
   console.log('FAIL  test run aborted: ' + (err && err.stack ? err.stack : err));
 } finally {
   if (browser) await browser.close();
   if (mock) await mock.close();
+  if (mock2) await mock2.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 console.log(failed ? failed + ' check(s) failed' : 'all checks passed');

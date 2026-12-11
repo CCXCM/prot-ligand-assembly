@@ -8,7 +8,8 @@
 // receptor / ligand names in the served bundle to the names of the prepare request (so the test can
 // prove the names travel through the server). Test control: GET /api/mock/fail?on=1 makes
 // /api/prepare answer {ok: false, error: ...}; GET /api/mock/align?on=0 reports
-// summary.alignment_found = false (for the extra status line).
+// summary.alignment_found = false (for the extra status line). /api/prepare takes ligands: [{file, name,
+// role, licorice}] (or the single-ligand fields); names and roles are written into the served bundle.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import zlib from 'node:zlib';
@@ -83,6 +84,7 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
   const prepared = new Map();
   let failPrepare = false;
   let alignmentFound = null;
+  let lastPrepare = null;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -145,21 +147,26 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
           sendJson(res, 200, { ok: false, error: '预处理失败（mock）：故意让 /api/prepare 失败' });
           return;
         }
+        lastPrepare = body;
         const receptor = uploads.get(body.receptor);
-        const ligand = uploads.get(body.ligand);
-        if (!receptor || !ligand) {
+        // ligands: [{file, name, role, licorice}] (one or more) or the single-ligand fields of the first version
+        const wanted = Array.isArray(body.ligands) && body.ligands.length ? body.ligands
+          : [{ file: body.ligand, name: body.ligand_name, role: null, licorice: body.licorice }];
+        const files = wanted.map((l) => uploads.get(l && l.file));
+        if (!receptor || files.some((x) => !x)) {
           sendJson(res, 200, { ok: false, error: '上传的模型文件不存在' });
           return;
         }
         // Names default to the uploaded file names, exactly as the real server is expected to do.
         const receptorName = body.receptor_name || receptor.name;
-        const ligandName = body.ligand_name || ligand.name;
-        const served = base
-          ? sealBundle(Object.assign({}, meta, {
-            receptor: Object.assign({}, meta.receptor, { name: receptorName }),
-            ligand: Object.assign({}, meta.ligand, { name: ligandName }),
-          }), base.binary)
-          : blobBytes;
+        const ligs = wanted.map((l, k) => ({ name: (l && l.name) || files[k].name, role: (l && l.role) || '', file: files[k] }));
+        const parts = Array.isArray(meta.ligands) ? meta.ligands : [meta.ligand].filter(Boolean);
+        const aligned = (k) => (alignmentFound === null ? !!(parts[k] && parts[k].alignment && parts[k].alignment.found) : alignmentFound);
+        const clear = (k) => (parts[k] && parts[k].fit ? parts[k].fit.ligand_min_clearance : null);
+        const out = Object.assign({}, meta, { receptor: Object.assign({}, meta.receptor, { name: receptorName }) });
+        if (meta.ligand) out.ligand = Object.assign({}, meta.ligand, { name: ligs[0].name });
+        if (Array.isArray(meta.ligands)) out.ligands = meta.ligands.map((p, k) => (ligs[k] ? Object.assign({}, p, { name: ligs[k].name, role: ligs[k].role || p.role || '' }) : p));
+        const served = base ? sealBundle(out, base.binary) : blobBytes;
         const blobId = crypto.randomBytes(8).toString('hex');
         prepared.set(blobId, served);
         sendJson(res, 200, {
@@ -173,14 +180,19 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
               size: receptor.data.length,
             },
             ligand: {
-              name: ligandName,
-              nVerts: meta.ligand ? meta.ligand.nVerts : null,
-              nTris: meta.ligand ? meta.ligand.nTris : null,
-              size: ligand.data.length,
+              name: ligs[0].name,
+              nVerts: parts[0] ? parts[0].nVerts : null,
+              nTris: parts[0] ? parts[0].nTris : null,
+              size: ligs[0].file.data.length,
             },
-            alignment_found: alignmentFound === null ? !!(meta.alignment && meta.alignment.found) : alignmentFound,
-            min_clearance: meta.fit ? meta.fit.ligand_min_clearance : null,
+            alignment_found: aligned(0),
+            min_clearance: clear(0),
             split_presets: Array.isArray(meta.split_presets) ? meta.split_presets.length : 0,
+            ligands: ligs.map((l, k) => ({
+              name: l.name, role: l.role,
+              nVerts: parts[k] ? parts[k].nVerts : null, nTris: parts[k] ? parts[k].nTris : null,
+              size: l.file.data.length, alignment_found: aligned(k), min_clearance: clear(k),
+            })),
           },
         });
         return;
@@ -219,6 +231,7 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
     url: 'http://127.0.0.1:' + address.port + '/',
     setFailPrepare(value) { failPrepare = !!value; },
     setAlignmentFound(value) { alignmentFound = value === null ? null : !!value; },
+    lastPrepare() { return lastPrepare; },          // the body of the most recent /api/prepare request
     close() { return new Promise((resolve) => server.close(resolve)); },
   };
 }

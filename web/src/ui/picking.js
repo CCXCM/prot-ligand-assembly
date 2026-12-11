@@ -2,12 +2,13 @@
 import * as THREE from 'three';
 import { $, flash } from './dom.js';
 import { S } from '../core/state.js';
-import { camera, raycaster, LIG, SDFR, META } from '../core/ctx.js';
+import { camera, raycaster, LIGS, SDFR, META } from '../core/ctx.js';
 import { march } from '../core/picking.js';
 import { splitN, splitD } from '../core/split.js';
 import { addMagnet, addPlanePair } from '../core/magnets.js';
 import { aa, V3 } from '../core/util.js';
 import { refresh } from './refresh.js';
+import { ligandLabel } from './panels.js';
 export function pickAt(ev) {
   if (!META) return;
   const r = $('#gl').getBoundingClientRect();
@@ -24,14 +25,18 @@ export function pickAt(ev) {
     const a = addPlanePair(p);
     flash('已放置磁铁对 #' + a.id + '（A 半 + B 半）');
   } else if (S.pick === 'surface') {
-    const hr = S.showRec ? march(o, dir, 'rec') : null, hl = S.showLig ? march(o, dir, 'lig') : null;
-    const hit = hr && hl ? (hr.t < hl.t ? hr : hl) : hr || hl;
+    // nearest of the receptor and every visible ligand along the ray
+    const hits = [];
+    if (S.showRec) { const h = march(o, dir, 'rec'); if (h) hits.push(h); }
+    for (let k = 0; k < LIGS.length; k++) if (S.showLig[k]) { const h = march(o, dir, k); if (h) hits.push(h); }
+    hits.sort((a, b) => a.t - b.t);
+    const hit = hits[0];
     if (!hit) return;
     const axis = hit.n.clone().negate(), center = hit.p.clone().addScaledVector(axis, aa(S.magH) / 2);
     if (hit.which === 'lig') {
-      const c = LIG.c, s = S.ligScale, local = center.clone().sub(LIG.mesh.position);
-      addMagnet('lig', V3(c.x + (local.x - c.x) / s, c.y + (local.y - c.y) / s, c.z + (local.z - c.z) / s), axis);
-      flash('已在配体表面嵌入磁铁');
+      const L = LIGS[hit.k], s = S.ligands[hit.k].scale, c = L.c, local = center.clone().sub(L.mesh.position);
+      addMagnet('lig:' + hit.k, V3(c.x + (local.x - c.x) / s, c.y + (local.y - c.y) / s, c.z + (local.z - c.z) / s), axis);
+      flash('已在' + ligandLabel(hit.k) + '表面嵌入磁铁');
     } else {
       addMagnet('rec', center, axis);
       flash('已在受体表面嵌入磁铁');

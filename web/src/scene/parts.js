@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { S } from '../core/state.js';
 import { AX, V3, aa } from '../core/util.js';
-import { META, REC, LIG, scene, planeA, planeB, requestRender } from '../core/ctx.js';
+import { META, REC, LIGS, C, scene, planeA, planeB, requestRender, setLigands } from '../core/ctx.js';
 import { splitN, splitD } from '../core/split.js';
 import { placeMagnets } from '../core/magnets.js';
 import { geometryFrom } from '../core/geometry.js';
+import { SDF } from '../core/sdf.js';
 import { refreshBed } from './bed.js';
 
 // ------------------------------------------------------------------ receptor, ligand and cavity meshes
@@ -76,46 +77,54 @@ export function placeCap(cap, n, d) {
   cap.scale.setScalar(REC.radius * 2.1);
 }
 
-// ------------------------------------------------------------------ ligand
-export function buildLigand(sec) {
-  const m = META.ligand;
-  const geo = geometryFrom(sec[m.pos], m.bbox, sec[m.idx]);
-  LIG.geo = geo; LIG.n = m.nVerts;
-  LIG.base = geo.attributes.position.array.slice();
-  LIG.nrm = geo.attributes.normal.array.slice();
-  LIG.clear = new Float32Array(LIG.n);
-  LIG.col = new Float32Array(LIG.n * 3);
-  geo.setAttribute('color', new THREE.BufferAttribute(LIG.col, 3));
-  LIG.c = V3(...m.centroid);
-  LIG.poseR = [1, 0, 0, 0, 1, 0, 0, 0, 1]; LIG.poseT = [0, 0, 0]; LIG.poseQ = new THREE.Quaternion();
-  LIG.volume = m.volume;
-  LIG.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 });
-  LIG.mesh = new THREE.Mesh(geo, LIG.mat);
-  LIG.mesh.renderOrder = 30;
-  scene.add(LIG.mesh);
+// ------------------------------------------------------------------ ligands
+// One mesh, distance field and stick model per ligand; the selected one is LIG (see core/ctx.js).
+export function buildLigands(sec) {
+  const list = META.ligands.map((m, k) => {
+    const geo = geometryFrom(sec[m.pos], m.bbox, sec[m.idx]);
+    const L = {
+      meta: m, k, geo, n: m.nVerts,
+      base: geo.attributes.position.array.slice(), nrm: geo.attributes.normal.array.slice(),
+      clear: new Float32Array(m.nVerts), col: new Float32Array(m.nVerts * 3),
+      c: V3(...m.centroid), poseR: [1, 0, 0, 0, 1, 0, 0, 0, 1], poseT: [0, 0, 0], poseQ: new THREE.Quaternion(),
+      volume: m.volume, sdf: new SDF(sec[m.sdf.section], m.sdf), tint: C.ligs[k % C.ligs.length], skel: null,
+    };
+    geo.setAttribute('color', new THREE.BufferAttribute(L.col, 3));
+    L.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 });
+    L.mesh = new THREE.Mesh(geo, L.mat);
+    L.mesh.renderOrder = 30;
+    scene.add(L.mesh);
+    return L;
+  });
+  setLigands(list);
+  for (let k = 0; k < list.length; k++) buildSkel(k);
 }
 
-export function buildSkel() {
-  if (!META) return;
-  const rStick = aa(S.stick), ext = Math.min(rStick * 0.6, 0.3);
-  const parts = [];
-  const q = new THREE.Quaternion(), col = new THREE.Color();
-  for (const p of META.licorice) {
-    const g = new THREE.CylinderGeometry(rStick, rStick, p.h + 2 * ext, 14, 1, false);
-    g.applyQuaternion(q.setFromUnitVectors(AX.Y, V3(...p.axis)));
-    g.translate(p.c[0], p.c[1], p.c[2]);
-    col.setRGB(p.color[0], p.color[1], p.color[2], THREE.SRGBColorSpace);
-    const arr = new Float32Array(g.attributes.position.count * 3);
-    for (let i = 0; i < arr.length; i += 3) { arr[i] = col.r; arr[i + 1] = col.g; arr[i + 2] = col.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    parts.push(g);
+// stick model of ligand k (no argument: all of them, e.g. after the stick radius changed)
+export function buildSkel(k) {
+  const all = k === undefined;
+  for (let i = 0; i < LIGS.length; i++) {
+    if (!all && i !== k) continue;
+    const L = LIGS[i];
+    if (L.skel) { scene.remove(L.skel); L.skel.geometry.dispose(); L.skel.material.dispose(); L.skel = null; }
+    const rStick = aa(S.stick), ext = Math.min(rStick * 0.6, 0.3), parts = [];
+    const q = new THREE.Quaternion(), col = new THREE.Color();
+    for (const p of L.meta.licorice) {
+      const g = new THREE.CylinderGeometry(rStick, rStick, p.h + 2 * ext, 14, 1, false);
+      g.applyQuaternion(q.setFromUnitVectors(AX.Y, V3(...p.axis)));
+      g.translate(p.c[0], p.c[1], p.c[2]);
+      col.setRGB(p.color[0], p.color[1], p.color[2], THREE.SRGBColorSpace);
+      const arr = new Float32Array(g.attributes.position.count * 3);
+      for (let j = 0; j < arr.length; j += 3) { arr[j] = col.r; arr[j + 1] = col.g; arr[j + 2] = col.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      parts.push(g);
+    }
+    if (!parts.length) continue;                 // no stick model for this ligand
+    const geo = mergeGeometries(parts, false);
+    parts.forEach((g) => g.dispose());
+    L.skel = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }));
+    scene.add(L.skel);
   }
-  if (LIG.skel) { scene.remove(LIG.skel); LIG.skel.geometry.dispose(); LIG.skel.material.dispose(); LIG.skel = null; }
-  if (!parts.length) return;                      // no stick model in this bundle
-  const geo = mergeGeometries(parts, false);
-  parts.forEach((g) => g.dispose());
-  LIG.skel = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }));
-  scene.add(LIG.skel);
 }
 
 export function buildCavity(sec) {
@@ -146,11 +155,12 @@ export function applySplit() {
     setVis(REC.B, false);
   }
   const off = sp.on ? aa(sp.travel) : 0;
-  LIG.mesh.position.copy(n).multiplyScalar(off);
-  if (LIG.skel) {
-    const c = LIG.c, R = LIG.poseR, T = LIG.poseT;
-    LIG.skel.quaternion.copy(LIG.poseQ);
-    LIG.skel.position.set(c.x + T[0] - (R[0] * c.x + R[1] * c.y + R[2] * c.z), c.y + T[1] - (R[3] * c.x + R[4] * c.y + R[5] * c.z), c.z + T[2] - (R[6] * c.x + R[7] * c.y + R[8] * c.z)).addScaledVector(n, off);
+  for (const L of LIGS) {
+    L.mesh.position.copy(n).multiplyScalar(off);
+    if (!L.skel) continue;
+    const c = L.c, R = L.poseR, T = L.poseT;
+    L.skel.quaternion.copy(L.poseQ);
+    L.skel.position.set(c.x + T[0] - (R[0] * c.x + R[1] * c.y + R[2] * c.z), c.y + T[1] - (R[3] * c.x + R[4] * c.y + R[5] * c.z), c.z + T[2] - (R[6] * c.x + R[7] * c.y + R[8] * c.z)).addScaledVector(n, off);
   }
   placeMagnets();
   requestRender();
@@ -163,15 +173,18 @@ export function syncMaterials() {
     H.capMat.opacity = o; H.capMat.depthWrite = solid;
   }
   const lo = S.ligOpacity;
-  if (LIG.mat.transparent !== (lo < 0.995)) { LIG.mat.transparent = lo < 0.995; LIG.mat.needsUpdate = true; }
-  LIG.mat.opacity = lo;
-  LIG.mesh.visible = S.showLig;
-  if (LIG.skel) LIG.skel.visible = S.showSkel;
+  for (const L of LIGS) {
+    if (L.mat.transparent !== (lo < 0.995)) { L.mat.transparent = lo < 0.995; L.mat.needsUpdate = true; }
+    L.mat.opacity = lo;
+    L.mesh.visible = S.showLig[L.k];
+    if (L.skel) L.skel.visible = S.showSkel;
+  }
   if (REC.cav) REC.cav.visible = S.showCav;
   const rep = REC.radius * 2.1 / aa(1.6);
   REC.capTex.repeat.set(rep, rep);
   refreshBed(false);
 }
+
 // Remove every mesh that belongs to the current model and free its GPU resources.
 export function disposeParts() {
   for (const H of [REC.A, REC.B]) {
@@ -185,7 +198,9 @@ export function disposeParts() {
   if (REC.cav) { scene.remove(REC.cav); REC.cav.geometry.dispose(); REC.cav.material.dispose(); REC.cav = null; }
   if (REC.geo) { REC.geo.dispose(); REC.geo = null; }
   if (REC.capTex) { REC.capTex.dispose(); REC.capTex = null; }
-  if (LIG.skel) { scene.remove(LIG.skel); LIG.skel.geometry.dispose(); LIG.skel.material.dispose(); LIG.skel = null; }
-  if (LIG.mesh) { scene.remove(LIG.mesh); LIG.mat.dispose(); LIG.mesh = null; }
-  if (LIG.geo) { LIG.geo.dispose(); LIG.geo = null; }
+  for (const L of LIGS) {
+    if (L.skel) { scene.remove(L.skel); L.skel.geometry.dispose(); L.skel.material.dispose(); }
+    scene.remove(L.mesh); L.mat.dispose(); L.geo.dispose();
+  }
+  setLigands([]);
 }

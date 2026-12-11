@@ -8,17 +8,21 @@ export const PRINTERS = {
   custom: ['自定义', 200, 200, 200],
 };
 
+const ligandDefaults = () => ({ scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] } });
+
 function defaults() {
   return {
     scale: 1.0,            // mm per angstrom
     target: 0.2,           // wanted clearance, mm
-    ligScale: 1.0, ligOffset: 0, pocketOffset: 0,   // fit adjustments (mm for offsets)
+    pocketOffset: 0,       // receptor surface moved inwards, mm
+    ligands: [],           // per ligand: scale, offset (mm) and manual pose { t: mm, r: degrees }
+    sel: 0,                // the ligand the sliders and the split plane refer to
     recOpacity: 0.38, ligOpacity: 1, stick: 0.8,
-    showRec: true, showLig: true, showSkel: false, showCav: false, showMag: true,
+    showRec: true, showLig: [], showSkel: false, showCav: false, showMag: true,
     showColor: true, showBed: true, showAxes: true, wire: false,
-    pose: { t: [0, 0, 0], r: [0, 0, 0] },   // manual ligand rigid transform: mm and degrees (XYZ Euler)
     holeDepth: 2.0, holeGap: 0.15, holes: true, faceDown: true,   // magnet pockets in the exported halves
-    split: { on: false, az: 0, el: 0, off: 0, explode: 0, travel: 0, showA: true, showB: true },
+    // anchor: the point the plane's offset is measured from (angstrom), null = the selected ligand's centre
+    split: { on: false, az: 0, el: 0, off: 0, anchor: null, explode: 0, travel: 0, showA: true, showB: true },
     magD: 5, magH: 2, pick: null,
     printer: 'a1mini', nozzle: 0.4, bed: [180, 180, 180],
     magnets: [], nextMag: 1, imports: [], nextImp: 1,
@@ -26,13 +30,17 @@ function defaults() {
 }
 
 export const S = defaults();
-export const stats = { minClear: 0, tight: 0, contact: 0, buried: 0, path: null, bound: 0, fracA: 0.5 };
+// minClear is the worst clearance over all ligands; tight / contact / buried and path / bound are the selected
+// ligand's; lig[k] holds the same numbers per ligand (plus insertable, cut, side).
+export const stats = { minClear: 0, tight: 0, contact: 0, buried: 0, path: null, bound: 0, fracA: 0.5, lig: [] };
 
 // Back to the state of a freshly loaded model, without replacing the S / stats objects.
 // The printer choice is a user preference, not part of the model session, so it survives a reload.
-export function resetState() {
+export function resetState(nLigands = 0) {
   const keep = { printer: S.printer, nozzle: S.nozzle, bed: S.bed.slice() };
   Object.assign(S, defaults());
   S.printer = keep.printer; S.nozzle = keep.nozzle; S.bed = keep.bed;
-  Object.assign(stats, { minClear: 0, tight: 0, contact: 0, buried: 0, path: null, bound: 0, fracA: 0.5 });
+  S.ligands = Array.from({ length: nLigands }, ligandDefaults);
+  S.showLig = Array(nLigands).fill(true);
+  Object.assign(stats, { minClear: 0, tight: 0, contact: 0, buried: 0, path: null, bound: 0, fracA: 0.5, lig: [] });
 }

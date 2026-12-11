@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .bundle import read_bundle
 from .prepare import prepare
+from .report import ligand_entries
 from .server import serve
 
 
@@ -23,17 +24,22 @@ def _build_parser() -> argparse.ArgumentParser:
     commands.required = True
 
     prep = commands.add_parser(
-        'prepare', help='build an ASM1 bundle from a receptor and a ligand mesh')
+        'prepare', help='build an ASM1 bundle from a receptor and one or more ligand meshes')
     prep.add_argument('receptor', help='receptor mesh (.wrl, .stl, .obj or .ply)')
-    prep.add_argument('ligand', help='ligand mesh (.wrl, .stl, .obj or .ply)')
-    prep.add_argument('-l', '--licorice', default=None,
-                      help='optional PyMOL licorice VRML for the ligand sticks')
+    prep.add_argument('ligands', nargs='+', metavar='LIGAND',
+                      help='one or more ligand meshes (.wrl, .stl, .obj or .ply)')
+    prep.add_argument('-l', '--licorice', action='append', default=None,
+                      metavar='LICORICE',
+                      help='optional PyMOL licorice VRML; repeat once per ligand')
+    prep.add_argument('--ligand-role', action='append', default=None, metavar='ROLE',
+                      help='free-text role label; repeat once per ligand')
     prep.add_argument('-o', '--out-dir', default=None,
                       help='also write model-data.blob, STL exports and reports here')
     prep.add_argument('--receptor-name', default=None,
                       help='display name for the receptor (default: upper-case file stem)')
-    prep.add_argument('--ligand-name', default=None,
-                      help='display name for the ligand (default: upper-case file stem)')
+    prep.add_argument('--ligand-name', action='append', default=None, metavar='NAME',
+                      help='display name; repeat once per ligand '
+                           '(default: upper-case file stem)')
     prep.add_argument('--units', choices=('auto', 'angstrom', 'mm'), default='auto',
                       help='input units; auto uses 1 per format (wrl/ply angstrom, stl/obj mm)')
     prep.add_argument('--h', type=float, default=0.5,
@@ -62,10 +68,11 @@ def _run_prepare(args) -> int:
         print(message, flush=True)
 
     blob = prepare(
-        args.receptor, args.ligand,
+        args.receptor, args.ligands,
         licorice=args.licorice,
         receptor_name=args.receptor_name,
-        ligand_name=args.ligand_name,
+        ligand_names=args.ligand_name,
+        ligand_roles=args.ligand_role,
         units=args.units,
         h=args.h,
         clearance=args.clearance,
@@ -97,37 +104,47 @@ def _run_inspect(args) -> int:
     print(f"bundle: {args.blob}")
     print(f"format: {meta.get('format')}  units: {meta.get('units')}")
     print('parts:')
-    for key in ('receptor', 'ligand', 'cavity'):
+    for key in ('receptor', 'cavity'):
         part = meta.get(key)
         if part:
             _print_part(key, part)
     for index, part in enumerate(meta.get('extra') or [], 1):
         _print_part(f'extra {index}', part)
 
-    alignment = meta.get('alignment') or {}
-    if alignment.get('found'):
-        print('alignment: found=True  rotation=%.3f deg  rmsd=%.2e  t=[%s]'
-              % (alignment['rotation_deg'], alignment['rmsd'], _fmt(alignment['t'], 3)))
-    else:
-        print('alignment: found=False  (ligand kept in its own coordinates)')
-
-    print('fit:')
-    for key in ('ligand_min_clearance', 'ligand_p5', 'ligand_median',
-                'interference_area_frac', 'tight_area_frac_0.5',
-                'buried_area_frac_2.0', 'pocket_verts', 'pocket_min_clearance',
-                'target_clearance', 'suggest_ligand_scale', 'suggest_pocket_offset'):
-        value = (meta.get('fit') or {}).get(key)
-        if isinstance(value, float):
-            print(f'  {key:24s} {value:.6g}')
+    entries = ligand_entries(meta)
+    print(f'ligands ({len(entries)}):')
+    for entry in entries:
+        part = entry['part']
+        alignment = entry['alignment']
+        fit = entry['fit']
+        role = entry['role'] or '-'
+        print(f"  [{entry['index']}] name={str(part.get('name', ''))!r} role={role!r} "
+              f"verts={part['nVerts']} tris={part['nTris']} size=[{_fmt(part['size'])}] "
+              f"centroid=[{_fmt(part.get('centroid', [0.0, 0.0, 0.0]), 3)}]")
+        if alignment.get('found'):
+            print(f"      alignment: found=True rotation={alignment['rotation_deg']:.3f} deg "
+                  f"rmsd={alignment['rmsd']:.2e} t=[{_fmt(alignment['t'], 3)}]")
         else:
-            print(f'  {key:24s} {value}')
+            print('      alignment: found=False (coordinates unchanged)')
+        print(f"      fit: min={fit['ligand_min_clearance']:.4f} p5={fit['ligand_p5']:.4f} "
+              f"median={fit['ligand_median']:.4f} "
+              f"interference={fit['interference_area_frac']:.4f} "
+              f"tight={fit['tight_area_frac_0.5']:.4f} "
+              f"buried={fit['buried_area_frac_2.0']:.4f} "
+              f"pocket={fit['pocket_verts']} "
+              f"suggest_scale={fit['suggest_ligand_scale']:.4f} "
+              f"suggest_offset={fit['suggest_pocket_offset']:.4f}")
 
     presets = meta.get('split_presets') or []
     print(f'split presets ({len(presets)}):')
     for index, preset in enumerate(presets, 1):
-        print(f"  {index}: n=({_fmt(preset['n'], 4)})  d={preset['d']:.4f}  "
-              f"worst={preset['worst']:.4f}  fracA={preset['fracA']:.4f}  "
-              f"feasible={bool(preset['feasible'])}")
+        line = (f"  {index}: n=({_fmt(preset['n'], 4)})  d={preset['d']:.4f}  "
+                f"worst={preset['worst']:.4f}  fracA={preset['fracA']:.4f}  "
+                f"feasible={bool(preset['feasible'])}")
+        if 'cut' in preset:
+            line += (f"  cut={preset['cut']}  blocked={preset['blocked']}  "
+                     f"worst_all={preset['worst_all']:.4f}")
+        print(line)
 
     print('sections:')
     print(f"  {'name':10s} {'dtype':8s} {'shape':18s} {'offset':>10s} {'length':>10s}")

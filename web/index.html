@@ -54,10 +54,9 @@
         <p class="server-head">导入受体 / 配体模型</p>
         <form id="server-import" class="server-import" novalidate>
           <div class="row"><label for="f-rec-model">受体模型</label><input type="file" id="f-rec-model" required></div>
-          <div class="row"><label for="f-lig-model">配体模型</label><input type="file" id="f-lig-model" required></div>
-          <div class="row"><label for="f-licorice">配体骨架</label><input type="file" id="f-licorice"></div>
           <div class="row"><label for="in-rec-name">受体名称</label><input type="text" id="in-rec-name" placeholder="默认取文件名"></div>
-          <div class="row"><label for="in-lig-name">配体名称</label><input type="text" id="in-lig-name" placeholder="默认取文件名"></div>
+          <div id="lig-rows"></div>
+          <div class="btnrow"><button id="b-add-lig" type="button">添加配体</button></div>
           <div class="row"><label for="s-units">单位</label><select id="s-units"><option value="auto">自动</option><option value="angstrom">Å</option><option value="mm">mm</option></select></div>
           <div class="btnrow"><button id="b-server-prepare" type="submit">生成并载入</button></div>
           <p class="hint server-status" id="server-status" role="status" aria-live="polite"></p>
@@ -71,9 +70,8 @@
           <label class="check"><input type="checkbox" id="c-rec" checked></label></div>
         <div class="row"><label for="r-rec-op">透明度</label><input type="range" id="r-rec-op" min="0.05" max="1" step="0.01"><output id="o-rec-op"></output><span class="unit">%</span></div>
       </div>
+      <div id="lig-list"></div>
       <div class="part">
-        <div class="part-head"><span class="sw" style="background:#2ed1c2"></span><span class="name" id="part-lig">配体</span><span class="dim" id="d-lig"></span>
-          <label class="check"><input type="checkbox" id="c-lig" checked></label></div>
         <div class="row"><label for="r-lig-op">透明度</label><input type="range" id="r-lig-op" min="0.05" max="1" step="0.01"><output id="o-lig-op"></output><span class="unit">%</span></div>
       </div>
       <div class="part">
@@ -134,7 +132,8 @@
         <p class="hint" id="h-size"></p>
       </div>
       <div class="group">
-        <h3>配合调整</h3>
+        <h3 id="h-fit-title">配合调整</h3>
+        <div class="chips" id="lig-chips" hidden></div>
         <div class="row"><label for="r-target">目标间隙</label><input type="range" id="r-target" min="0.05" max="0.6" step="0.01"><output id="o-target"></output><span class="unit">mm</span></div>
         <div class="row"><label for="r-poff">口袋扩大</label><input type="range" id="r-poff" min="0" max="2" step="0.01"><output id="o-poff"></output><span class="unit">mm</span></div>
         <div class="row"><label for="r-loff">配体内缩</label><input type="range" id="r-loff" min="0" max="1.5" step="0.01"><output id="o-loff"></output><span class="unit">mm</span></div>
@@ -148,7 +147,7 @@
         <p class="hint" id="h-fit">原始表面在口袋接触处互相嵌入，最多 <b>0.68 Å</b>。打印前必须留出间隙，否则配体放不进去或会蹭掉受体表面。</p>
       </div>
       <div class="group">
-        <h3>配体位姿</h3>
+        <h3 id="h-pose-title">配体位姿</h3>
         <div class="row"><label for="r-px">位置 X</label><input type="range" id="r-px" min="-5" max="5" step="0.05"><output id="o-px"></output><span class="unit">mm</span></div>
         <div class="row"><label for="r-py">位置 Y</label><input type="range" id="r-py" min="-5" max="5" step="0.05"><output id="o-py"></output><span class="unit">mm</span></div>
         <div class="row"><label for="r-pz">位置 Z</label><input type="range" id="r-pz" min="-5" max="5" step="0.05"><output id="o-pz"></output><span class="unit">mm</span></div>
@@ -174,6 +173,7 @@
           <div class="bar"></div>
           <div class="ticks"><span>干涉</span><span>0</span><span id="lg-target"></span><span>充足</span></div>
         </div>
+        <table class="dims lig-table" id="lig-table" hidden><thead><tr><th>配体</th><th>最小间隙</th><th>路径最差</th><th>状态</th></tr></thead><tbody id="lig-body"></tbody></table>
       </div>
     </section>
 
@@ -213,6 +213,7 @@
         </dl>
         <p class="hint">“路径最差间隙”是配体沿法向滑入 A 半全程中出现的最小间隙；不小于“起始姿态”即可无碰撞装入。</p>
         <p class="hint" id="h-frag"></p>
+        <p class="hint" id="h-lig"></p>
       </div>
     </section>
 
@@ -260,7 +261,8 @@
       </div>
       <div class="group">
         <h3>导出</h3>
-        <div class="btnrow" style="margin-top:0"><button id="b-stl-rec">受体 STL</button><button id="b-stl-lig">配体 STL</button><button id="b-config2">磁铁位置</button></div>
+        <div class="btnrow" style="margin-top:0"><button id="b-stl-rec">受体 STL</button><button id="b-config2">磁铁位置</button></div>
+        <div class="btnrow" id="lig-export"></div>
         <div class="btnrow"><button id="b-stl-a">A 半 STL</button><button id="b-stl-b">B 半 STL</button></div>
         <div class="row" style="margin-top:8px"><label class="check"><input type="checkbox" id="c-facedown" checked>切面朝下导出（切面贴床、水平居中）</label></div>
         <p class="hint">导出的是当前配合调整后的网格，单位 mm，可直接拖进切片软件；受体和配体在同一坐标系。A / B 半按“拆分”页的切面切开并封好切面（需先启用拆分），切面上的磁铁孔按“磁铁”页的孔深和间隙挖好。不勾选“切面朝下”时两半与整体在同一坐标系。</p>
