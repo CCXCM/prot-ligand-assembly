@@ -1,0 +1,235 @@
+#!/usr/bin/env node
+// Minimal stand-in for `python -m asmfit serve`, used by the front-end tests.
+//
+//   node tools/mock-server.mjs <port> <html file> <blob file>
+//
+// It serves the built viewer with <script>window.__ASM_SERVER__ = true;</script> inserted before
+// </body>, implements /api/health, /api/upload, /api/prepare and /api/blob/<id>, and rewrites the
+// receptor / ligand names in the served bundle to the names of the prepare request (so the test can
+// prove the names travel through the server). Test control: GET /api/mock/fail?on=1 makes
+// /api/prepare answer {ok: false, error: ...}; GET /api/mock/align?on=0 reports
+// summary.alignment_found = false (for the extra status line).
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const MAX_BODY = 256 * 1024 * 1024;
+const SERVER_FLAG = '<script>window.__ASM_SERVER__ = true;</script>';
+
+function readBody(req, limit = MAX_BODY) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error('请求体超过上限'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, value) {
+  const body = Buffer.from(JSON.stringify(value));
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+// Parse gzip(ASM1 | uint32 jsonLen | JSON meta | binary sections) without touching the sections.
+function readBundle(buf) {
+  let raw;
+  try { raw = zlib.gunzipSync(buf); } catch (err) { return null; }
+  if (raw.length < 8 || raw.toString('latin1', 0, 4) !== 'ASM1') return null;
+  const jsonLen = raw.readUInt32LE(4);
+  if (jsonLen < 2 || 8 + jsonLen > raw.length) return null;
+  try {
+    const meta = JSON.parse(raw.subarray(8, 8 + jsonLen).toString());
+    return { meta, binary: raw.subarray(8 + jsonLen) };
+  } catch (err) {
+    return null;
+  }
+}
+
+function sealBundle(meta, binary) {
+  const json = Buffer.from(JSON.stringify(meta));
+  const pad = (8 - (json.length % 8)) % 8;
+  const metaPadded = Buffer.concat([json, Buffer.alloc(pad, 0x20)]);
+  const prefix = Buffer.alloc(8);
+  prefix.write('ASM1', 0, 'latin1');
+  prefix.writeUInt32LE(metaPadded.length, 4);
+  return zlib.gzipSync(Buffer.concat([prefix, metaPadded, binary]));
+}
+
+export async function startMockServer({ port = 0, htmlPath, blobPath }) {
+  const html = await fs.readFile(htmlPath, 'utf8');
+  if (!html.includes('</body>')) throw new Error(htmlPath + ' has no </body>');
+  const page = html.replace('</body>', SERVER_FLAG + '\n</body>');
+  const blobBytes = await fs.readFile(blobPath);
+  const base = readBundle(blobBytes);
+  const meta = base ? base.meta : {};
+  const uploads = new Map();
+  const prepared = new Map();
+  let failPrepare = false;
+  let alignmentFound = null;
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      const pathname = url.pathname;
+
+      if (req.method === 'GET' && pathname === '/') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': Buffer.byteLength(page),
+          'Cache-Control': 'no-store',
+        });
+        res.end(page);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/health') {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // Chromium asks for a favicon; answer quietly so the tests only see page errors.
+      if (req.method === 'GET' && pathname === '/favicon.ico') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      // Test-only control (not part of the server contract).
+      if (req.method === 'GET' && pathname === '/api/mock/fail') {
+        failPrepare = url.searchParams.get('on') !== '0';
+        sendJson(res, 200, { ok: true, fail_prepare: failPrepare });
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/api/mock/align') {
+        const on = url.searchParams.get('on');
+        alignmentFound = on === '0' ? false : on === '1' ? true : null;
+        sendJson(res, 200, { ok: true, alignment_found: alignmentFound });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/upload') {
+        const name = url.searchParams.get('name') || 'upload.bin';
+        const data = await readBody(req);
+        const id = crypto.randomBytes(8).toString('hex');
+        uploads.set(id, { name, data });
+        sendJson(res, 200, { id, name, size: data.length });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/prepare') {
+        let body;
+        try {
+          body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+        } catch (err) {
+          sendJson(res, 200, { ok: false, error: '请求 JSON 无法解析' });
+          return;
+        }
+        if (failPrepare) {
+          sendJson(res, 200, { ok: false, error: '预处理失败（mock）：故意让 /api/prepare 失败' });
+          return;
+        }
+        const receptor = uploads.get(body.receptor);
+        const ligand = uploads.get(body.ligand);
+        if (!receptor || !ligand) {
+          sendJson(res, 200, { ok: false, error: '上传的模型文件不存在' });
+          return;
+        }
+        // Names default to the uploaded file names, exactly as the real server is expected to do.
+        const receptorName = body.receptor_name || receptor.name;
+        const ligandName = body.ligand_name || ligand.name;
+        const served = base
+          ? sealBundle(Object.assign({}, meta, {
+            receptor: Object.assign({}, meta.receptor, { name: receptorName }),
+            ligand: Object.assign({}, meta.ligand, { name: ligandName }),
+          }), base.binary)
+          : blobBytes;
+        const blobId = crypto.randomBytes(8).toString('hex');
+        prepared.set(blobId, served);
+        sendJson(res, 200, {
+          ok: true,
+          blob: '/api/blob/' + blobId,
+          summary: {
+            receptor: {
+              name: receptorName,
+              nVerts: meta.receptor ? meta.receptor.nVerts : null,
+              nTris: meta.receptor ? meta.receptor.nTris : null,
+              size: receptor.data.length,
+            },
+            ligand: {
+              name: ligandName,
+              nVerts: meta.ligand ? meta.ligand.nVerts : null,
+              nTris: meta.ligand ? meta.ligand.nTris : null,
+              size: ligand.data.length,
+            },
+            alignment_found: alignmentFound === null ? !!(meta.alignment && meta.alignment.found) : alignmentFound,
+            min_clearance: meta.fit ? meta.fit.ligand_min_clearance : null,
+            split_presets: Array.isArray(meta.split_presets) ? meta.split_presets.length : 0,
+          },
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname.startsWith('/api/blob/')) {
+        const bytes = prepared.get(pathname.slice('/api/blob/'.length));
+        if (!bytes) {
+          sendJson(res, 404, { ok: false, error: 'blob 不存在' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': bytes.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(bytes);
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: 'not found' });
+    } catch (err) {
+      if (!res.headersSent) sendJson(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+      else res.end();
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  return {
+    server,
+    port: address.port,
+    url: 'http://127.0.0.1:' + address.port + '/',
+    setFailPrepare(value) { failPrepare = !!value; },
+    setAlignmentFound(value) { alignmentFound = value === null ? null : !!value; },
+    close() { return new Promise((resolve) => server.close(resolve)); },
+  };
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const [portArg, htmlArg, blobArg] = process.argv.slice(2);
+  if (!portArg || !htmlArg || !blobArg) {
+    console.error('usage: node tools/mock-server.mjs <port> <html file> <blob file>');
+    process.exit(1);
+  }
+  const mock = await startMockServer({ port: Number(portArg), htmlPath: htmlArg, blobPath: blobArg });
+  console.log('mock server listening on ' + mock.url);
+}

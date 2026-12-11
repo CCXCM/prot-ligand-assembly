@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>6W63 · X77 装配检具 — 3D 打印前预览</title>
+<title>装配检具 — 3D 打印前预览</title>
+<link rel="icon" href="data:,">
 <style>
 /*__FONTS__*/
 /*__CSS__*/
@@ -20,7 +21,7 @@
       </svg>
       <div>
         <h1>装配检具</h1>
-        <p>6W63 受体 · X77 配体 · 打印前预览</p>
+        <p id="brand-sub">装配检具 · 打印前预览</p>
       </div>
     </div>
     <div class="viewset" id="views" role="group" aria-label="视图">
@@ -43,14 +44,35 @@
 
   <aside class="panel left" aria-label="部件">
     <div class="group">
+      <h3>模型</h3>
+      <div id="blob-import">
+        <div class="btnrow" style="margin-top:0"><button id="b-blob">导入模型数据 (.blob)</button></div>
+        <input type="file" id="f-blob" accept=".blob" hidden>
+        <p class="hint">当前模型来自构建时嵌入的数据。也可以导入 asmfit 生成的 <b>.blob</b> 文件，或把 .blob 文件直接拖进页面。</p>
+      </div>
+      <div id="server-import-block" hidden>
+        <p class="server-head">导入受体 / 配体模型</p>
+        <form id="server-import" class="server-import" novalidate>
+          <div class="row"><label for="f-rec-model">受体模型</label><input type="file" id="f-rec-model" required></div>
+          <div class="row"><label for="f-lig-model">配体模型</label><input type="file" id="f-lig-model" required></div>
+          <div class="row"><label for="f-licorice">配体骨架</label><input type="file" id="f-licorice"></div>
+          <div class="row"><label for="in-rec-name">受体名称</label><input type="text" id="in-rec-name" placeholder="默认取文件名"></div>
+          <div class="row"><label for="in-lig-name">配体名称</label><input type="text" id="in-lig-name" placeholder="默认取文件名"></div>
+          <div class="row"><label for="s-units">单位</label><select id="s-units"><option value="auto">自动</option><option value="angstrom">Å</option><option value="mm">mm</option></select></div>
+          <div class="btnrow"><button id="b-server-prepare" type="submit">生成并载入</button></div>
+          <p class="hint server-status" id="server-status" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+    </div>
+    <div class="group">
       <h3>部件</h3>
       <div class="part">
-        <div class="part-head"><span class="sw" style="background:#e9e3d6"></span><span class="name">受体 6W63</span><span class="dim" id="d-rec"></span>
+        <div class="part-head"><span class="sw" style="background:#e9e3d6"></span><span class="name" id="part-rec">受体</span><span class="dim" id="d-rec"></span>
           <label class="check"><input type="checkbox" id="c-rec" checked></label></div>
         <div class="row"><label for="r-rec-op">透明度</label><input type="range" id="r-rec-op" min="0.05" max="1" step="0.01"><output id="o-rec-op"></output><span class="unit">%</span></div>
       </div>
       <div class="part">
-        <div class="part-head"><span class="sw" style="background:#2ed1c2"></span><span class="name">配体 X77</span><span class="dim" id="d-lig"></span>
+        <div class="part-head"><span class="sw" style="background:#2ed1c2"></span><span class="name" id="part-lig">配体</span><span class="dim" id="d-lig"></span>
           <label class="check"><input type="checkbox" id="c-lig" checked></label></div>
         <div class="row"><label for="r-lig-op">透明度</label><input type="range" id="r-lig-op" min="0.05" max="1" step="0.01"><output id="o-lig-op"></output><span class="unit">%</span></div>
       </div>
@@ -123,7 +145,7 @@
           <button id="b-auto-lig" title="只把配体表面内缩到刚好达到目标间隙">只缩配体</button>
           <button id="b-fit-reset">复位</button>
         </div>
-        <p class="hint">原始表面在口袋接触处互相嵌入，最多 <b>0.68 Å</b>。打印前必须留出间隙，否则配体放不进去或会蹭掉受体表面。</p>
+        <p class="hint" id="h-fit">原始表面在口袋接触处互相嵌入，最多 <b>0.68 Å</b>。打印前必须留出间隙，否则配体放不进去或会蹭掉受体表面。</p>
       </div>
       <div class="group">
         <h3>配体位姿</h3>
@@ -139,7 +161,7 @@
           <div><dt>埋藏 &lt; 2 Å</dt><dd id="m-buried">—</dd></div>
           <div><dt>中心偏移</dt><dd id="m-shift">—</dd></div>
         </dl>
-        <p class="hint">默认位姿取自受体文件里自带的配体拷贝（晶体结构中的位置），与 <b>x77.wrl</b> 的对齐残差约 2×10⁻⁵ Å。滑块在此基础上做刚体平移 / 旋转（绕配体中心）；接触、埋藏比例和上面的间隙会实时更新，方便比较不同位姿。</p>
+        <p class="hint" id="h-pose">默认位姿取自受体文件里自带的配体拷贝（晶体结构中的位置）。滑块在此基础上做刚体平移 / 旋转（绕配体中心）；接触、埋藏比例和上面的间隙会实时更新，方便比较不同位姿。</p>
       </div>
       <div class="group">
         <h3>结果</h3>
@@ -257,9 +279,6 @@
 </div>
 
 <script id="asm-data" type="application/octet-stream">__DATA__</script>
-<script>
-/*__VENDOR__*/
-</script>
 <script>
 /*__APP__*/
 </script>

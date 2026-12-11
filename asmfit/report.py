@@ -1,0 +1,102 @@
+"""Human-readable report generation for prepared assembly bundles."""
+from __future__ import annotations
+
+
+def _fmt(values, digits: int = 2) -> str:
+    return ', '.join(f'{float(value):.{digits}f}' for value in values)
+
+
+def report_dict(meta: dict) -> dict:
+    """Collect the report fields derived from a bundle metadata dict."""
+    receptor = meta['receptor']
+    ligand = meta['ligand']
+    sdf = (meta.get('sdf') or {}).get('receptor') or {}
+    sdf_report = {'dims': sdf.get('dims', []), 'h': sdf.get('h')}
+    if 'volume_grid' in sdf:
+        sdf_report['volume_grid'] = sdf['volume_grid']
+    sdf_report['volume_mesh'] = receptor.get('volume')
+    return {
+        'receptor': receptor,
+        'ligand': ligand,
+        'cavity': meta.get('cavity'),
+        'alignment': meta['alignment'],
+        'fit': meta['fit'],
+        'split_presets': meta.get('split_presets', []),
+        'sdf_receptor': sdf_report,
+    }
+
+
+def render_report(meta: dict) -> str:
+    """Render the Chinese markdown report for a bundle metadata dict."""
+    receptor = meta['receptor']
+    ligand = meta['ligand']
+    cavity = meta.get('cavity')
+    alignment = meta['alignment']
+    fit = meta['fit']
+    picks = meta.get('split_presets', [])
+    receptor_name = receptor.get('name') or '受体'
+    ligand_name = ligand.get('name') or '配体'
+    lines: list[str] = []
+
+    lines.append(f'# {receptor_name} – {ligand_name} 装配模型数据报告')
+    lines.append('')
+    lines.append('由 asmfit prepare 自动生成；坐标单位 Å（1 Å = 1 mm 时即 3D 打印尺寸）。')
+    lines.append('')
+    lines.append('## 部件')
+    lines.append('')
+    lines.append('| 部件 | 顶点 | 三角形 | 包围盒尺寸 (Å) | 体积 (Å³) | 开放边 | 非流形边 |')
+    lines.append('|---|---:|---:|---|---:|---:|---:|')
+    rows = [(f'受体 {receptor_name}（主体）', receptor), (f'配体 {ligand_name}', ligand)]
+    if cavity is not None:
+        cavity_name = cavity.get('name') or ''
+        rows.append((f'受体内部空腔 {cavity_name}'.strip(), cavity))
+    for title, stats in rows:
+        edges = stats.get('edges') or {}
+        lines.append(
+            f"| {title} | {stats['nVerts']} | {stats['nTris']} | {_fmt(stats['size'])} | "
+            f"{stats['volume']:.0f} | {edges.get('boundary', 0)} | {edges.get('nonmanifold', 0)} |")
+    lines.append('')
+    if cavity is not None:
+        lines.append(
+            f"- 内部空腔：封闭在受体内部的小空腔（体积 {cavity['volume']:.0f} Å³），"
+            f"打印时建议直接删掉。")
+    if (receptor.get('edges') or {}).get('nonmanifold'):
+        lines.append(
+            f"- 受体有 {receptor['edges']['nonmanifold']} 条非流形边（两张表面共用一条边），"
+            f"对切片无影响。")
+    lines.append('')
+    lines.append('## 配体与口袋的配合（原始模型，未做任何调整）')
+    lines.append('')
+    if alignment.get('found'):
+        lines.append(
+            f"- 配体文件与受体文件中的配体拷贝是同一张表面，坐标系不同：需旋转 "
+            f"{alignment['rotation_deg']:.2f}° 并平移 ({_fmt(alignment['t'], 3)}) Å 才能放回口袋"
+            f"（拟合残差 {alignment['rmsd']:.1e} Å）。查看器已自动完成这一步。")
+    else:
+        lines.append('- 受体文件中没有检测到配体拷贝：两个文件按同一坐标系直接使用，未做对齐。')
+    lines.append(
+        f"- 最小间隙（配体表面到受体表面，有符号）："
+        f"**{fit['ligand_min_clearance']:.2f} Å**，"
+        f"即最多互相嵌入 {abs(fit['ligand_min_clearance']):.2f} Å。")
+    lines.append(
+        f"- 配体表面有 {100 * fit['interference_area_frac']:.1f}% 的面积与受体互相嵌入，"
+        f"{100 * fit['tight_area_frac_0.5']:.1f}% 间隙不足 0.5 Å，"
+        f"{100 * fit['buried_area_frac_2.0']:.1f}% 距受体不到 2 Å（深埋口袋）。")
+    lines.append(
+        f"- 要留出 {fit['target_clearance']:.2f} Å 间隙，可把配体整体缩小到 "
+        f"**{100 * fit['suggest_ligand_scale']:.1f}%**，或把受体表面沿法线内缩 "
+        f"**{fit['suggest_pocket_offset']:.2f} Å**，或两者搭配（查看器里可实时调）。")
+    lines.append('')
+    lines.append('## 拆分方向建议（平面过配体中心）')
+    lines.append('')
+    lines.append('| # | 法向 (x, y, z) | 平面位置 d (Å) | 抽出过程最差间隙 (Å) | A 半体积占比 | 可装入 |')
+    lines.append('|---:|---|---:|---:|---:|:---:|')
+    for number, preset in enumerate(picks, 1):
+        lines.append(
+            f"| {number} | ({_fmt(preset['n'], 3)}) | {preset['d']:.2f} | "
+            f"{preset['worst']:.2f} | {preset['fracA']:.2f} | "
+            f"{'是' if preset['feasible'] else '否'} |")
+    lines.append('')
+    lines.append('“可装入”表示沿该方向把配体从 A 半抽出时，不会比原始姿态产生更多干涉。')
+    lines.append('')
+    return '\n'.join(lines)

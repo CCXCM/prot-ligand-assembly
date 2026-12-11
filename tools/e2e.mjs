@@ -1,0 +1,242 @@
+// End-to-end regression test for the single-file viewer.
+//
+//   node tools/e2e.mjs [path/to/assembly-viewer.html]      (default: assembly-viewer.html)
+//
+// Drives the viewer in headless Chromium, checks the numbers that matter (fit statistics, ligand pose,
+// split, magnets, exported STL files) and fails on any console error. CHROMIUM=/path/to/chrome overrides
+// the browser binary.
+import puppeteer from 'puppeteer-core';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+
+const html = path.resolve(process.argv[2] || 'assembly-viewer.html');
+const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-e2e-'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+let failed = 0;
+const check = (name, ok, detail = '') => { if (!ok) failed++; console.log((ok ? 'ok   ' : 'FAIL ') + name + (detail ? '  [' + detail + ']' : '')); };
+
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROMIUM || '/usr/bin/chromium', headless: 'new',
+  args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--allow-file-access-from-files'],
+});
+const page = await browser.newPage();
+await page.setViewport({ width: 1440, height: 900 });
+const errors = [];
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+const cdp = await browser.target().createCDPSession();
+await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
+
+const setRange = (id, v) => page.evaluate((id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, id, v);
+const click = (id) => page.evaluate((id) => document.getElementById(id).click(), id);
+const setChk = (id, v) => page.evaluate((id, v) => { const el = document.getElementById(id); if (el.checked !== v) el.click(); }, id, v);
+const text = (id) => page.evaluate((id) => document.getElementById(id).textContent, id);
+const snap = () => page.evaluate(() => {
+  const a = window.__asm, S = a.S, p = a.LIG.geo.attributes.position.array, n = a.LIG.n;
+  let cx = 0, cy = 0, cz = 0, r2 = 0;
+  for (let i = 0; i < n; i++) { cx += p[3 * i]; cy += p[3 * i + 1]; cz += p[3 * i + 2]; }
+  cx /= n; cy /= n; cz /= n;
+  for (let i = 0; i < n; i++) r2 += (p[3 * i] - cx) ** 2 + (p[3 * i + 1] - cy) ** 2 + (p[3 * i + 2] - cz) ** 2;
+  return {
+    pose: S.pose.t.concat(S.pose.r), centroid: [cx, cy, cz], rms: Math.sqrt(r2 / n),
+    minClear: a.stats.minClear, contact: a.stats.contact, buried: a.stats.buried, path: a.stats.path,
+    pocket: S.pocketOffset, ligOff: S.ligOffset, splitOn: S.split.on, holes: S.holes, faceDown: S.faceDown,
+    holeDepth: S.holeDepth, holeGap: S.holeGap, magnets: S.magnets.length,
+    names: [a.META.receptor.name, a.META.ligand.name], nVerts: [a.REC.n, a.LIG.n],
+  };
+});
+async function waitFiles(re, count) {
+  for (let t = 0; t < 200; t++) {
+    const f = fs.readdirSync(dl).filter((x) => re.test(x) && !x.endsWith('.crdownload'));
+    if (f.length >= count) { await sleep(300); return f; }
+    await sleep(100);
+  }
+  throw new Error('download timed out: ' + re);
+}
+function readSTL(file) {
+  const raw = fs.readFileSync(file), n = raw.readUInt32LE(80), tris = new Float32Array(n * 9);
+  for (let i = 0; i < n; i++) { const o = 84 + i * 50 + 12; for (let k = 0; k < 9; k++) tris[i * 9 + k] = raw.readFloatLE(o + k * 4); }
+  return tris;
+}
+function analyse(t) {
+  const nT = t.length / 9, key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
+  const edges = new Map();
+  let vol = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, inward = 0;
+  for (let i = 0; i < t.length; i += 9) {
+    const ax = t[i], ay = t[i + 1], az = t[i + 2], bx = t[i + 3], by = t[i + 4], bz = t[i + 5], cx = t[i + 6], cy = t[i + 7], cz = t[i + 8];
+    vol += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+    x0 = Math.min(x0, ax, bx, cx); x1 = Math.max(x1, ax, bx, cx); y0 = Math.min(y0, ay, by, cy); y1 = Math.max(y1, ay, by, cy); z0 = Math.min(z0, az, bz, cz);
+    const k = [key(i), key(i + 3), key(i + 6)];
+    for (let e = 0; e < 3; e++) { const p = k[e], q = k[(e + 1) % 3], u = p < q ? p + '>' + q : q + '>' + p; edges.set(u, (edges.get(u) || 0) + 1); }
+    if (az < 1e-3 && bz < 1e-3 && cz < 1e-3) {            // triangles on the cut face (z = 0 when exported face-down)
+      const nz = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
+      if (nz > 0) inward += nz / 2;
+    }
+  }
+  let open = 0;
+  for (const c of edges.values()) if (c % 2) open++;
+  return { nT, vol, open, z0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, inward };
+}
+
+try {
+  await page.goto('file://' + html, { waitUntil: 'load' });
+  await page.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+  check('viewer boots without a fatal message', await page.evaluate(() => document.getElementById('fatal').hidden));
+  check('title', (await page.title()).includes('装配检具'), await page.title());
+
+  // ---- fit, as exported by the data pipeline ------------------------------------------
+  await click('b-fit-reset');
+  const s0 = await snap();
+  check('receptor and ligand come from the bundle', s0.names[0] === '6W63' && s0.names[1] === 'X77' && s0.nVerts[0] === 74153 && s0.nVerts[1] === 2453, s0.names.join('/') + ' ' + s0.nVerts.join('/'));
+  check('raw fit: minimum clearance -0.68 mm', near(s0.minClear, -0.6793, 0.005), s0.minClear.toFixed(4));
+  check('raw fit: contact / buried fractions', near(s0.contact, 0.621, 0.01) && near(s0.buried, 0.878, 0.01), s0.contact.toFixed(3) + ' / ' + s0.buried.toFixed(3));
+  check('ligand sits at the crystallographic position', near(s0.centroid[0], 3.042, 0.01) && near(s0.centroid[1], 2.219, 0.01) && near(s0.centroid[2], 18.928, 0.01), s0.centroid.map((v) => v.toFixed(3)).join(', '));
+  check('A/B export buttons are disabled while the split is off', await page.evaluate(() => document.getElementById('b-stl-a').disabled && document.getElementById('b-stl-b').disabled));
+
+  // ---- manual pose ----------------------------------------------------------------------
+  await setRange('r-px', 1);
+  const s1 = await snap();
+  check('pose: +1 mm in X moves the ligand by 1 mm', near(s1.centroid[0] - s0.centroid[0], 1, 0.005) && s1.minClear !== s0.minClear, (s1.centroid[0] - s0.centroid[0]).toFixed(4));
+  await setRange('r-prz', 30);
+  const s2 = await snap();
+  check('pose: rotation keeps centre and size', near(s2.centroid[0], s1.centroid[0], 0.005) && near(s2.rms, s0.rms, 0.005) && s2.minClear !== s1.minClear, 'rms ' + s2.rms.toFixed(3));
+  check('pose read-out', (await text('m-shift')) === '1.00 mm', await text('m-shift'));
+  await click('b-pose-reset');
+  const s3 = await snap();
+  check('pose reset restores the original fit', near(s3.minClear, s0.minClear, 1e-6) && near(s3.centroid[0], s0.centroid[0], 1e-6), s3.minClear.toFixed(4));
+
+  // ---- fragment detection must agree with the exported solid -------------------------------
+  const components = (t) => {
+    const nT = t.length / 9, key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
+    const parent = new Int32Array(nT);
+    for (let i = 0; i < nT; i++) parent[i] = i;
+    const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+    const first = new Map(), vol = new Map();
+    for (let i = 0; i < nT; i++) {
+      const k = [key(9 * i), key(9 * i + 3), key(9 * i + 6)];
+      for (let e = 0; e < 3; e++) {
+        const p = k[e], q = k[(e + 1) % 3], u = p < q ? p + '>' + q : q + '>' + p, f = first.get(u);
+        if (f === undefined) first.set(u, i); else { const a = find(i), b = find(f); if (a !== b) parent[a] = b; }
+      }
+    }
+    for (let i = 0; i < nT; i++) {          // volumes, once every union is known
+      const o = 9 * i, v = (t[o] * (t[o + 4] * t[o + 8] - t[o + 5] * t[o + 7]) + t[o + 1] * (t[o + 5] * t[o + 6] - t[o + 3] * t[o + 8]) + t[o + 2] * (t[o + 3] * t[o + 7] - t[o + 4] * t[o + 6])) / 6;
+      const r = find(i);
+      vol.set(r, (vol.get(r) || 0) + v);
+    }
+    return [...vol.values()].filter((v) => v >= 1e-3).sort((a, b) => b - a);
+  };
+  const fragPlanes = [{ p: '0' }, { p: '1' }, { az: Math.atan2(-0.345, -0.045) * 180 / Math.PI, el: Math.asin(-0.938) * 180 / Math.PI }];
+  for (const [i, pl] of fragPlanes.entries()) {
+    await page.evaluate((pl) => {
+      const a = window.__asm, S = a.S;
+      if (pl.p) document.querySelector('#split-presets [data-p="' + pl.p + '"]').click();
+      else { S.split.az = pl.az; S.split.el = pl.el; S.split.off = 0; }
+      S.split.on = true; S.holes = false; S.faceDown = false;
+      a.refresh();
+    }, pl);
+    const rep = await page.evaluate(() => ({ A: window.__asm.halfFragments('A'), B: window.__asm.halfFragments('B') }));
+    await click('b-stl-a'); await click('b-stl-b');
+    const files = await waitFiles(/^receptor_6w63_half[AB]_fit_.*\.stl$/, 2);
+    for (const x of files) fs.renameSync(path.join(dl, x), path.join(dl, 'frag' + i + x.match(/half([AB])/)[1] + '.stl'));
+    for (const h of ['A', 'B']) {
+      const tr = components(readSTL(path.join(dl, 'frag' + i + h + '.stl')));
+      const ok = rep[h].pieces === tr.length && rep[h].loose.length === tr.length - 1 && rep[h].loose.every((v, k) => Math.abs(v - tr[k + 1]) <= 0.02 + 2e-3 * tr[k + 1]);
+      check('fragments, plane ' + i + ' half ' + h + ': matches the exported solid', ok, 'viewer ' + rep[h].pieces + ' pieces [' + rep[h].loose.slice(0, 4).map((v) => v.toFixed(1)).join(' ') + '] vs STL ' + tr.length + ' [' + tr.slice(1, 5).map((v) => v.toFixed(1)).join(' ') + ']');
+    }
+    if (i === 1) check('fragments, preset 2: three fragments and one speck in half A', rep.A.pieces === 5 && rep.A.frags === 3 && rep.A.specks === 1, JSON.stringify({ pieces: rep.A.pieces, frags: rep.A.frags, specks: rep.A.specks }));
+  }
+  await page.evaluate(() => {
+    document.querySelector('#split-presets [data-p="0"]').click();          // back to the default plane
+    const S = window.__asm.S;
+    S.split.on = false; S.holes = true; S.faceDown = true;
+    window.__asm.refresh();
+  });
+
+  // ---- automatic split ------------------------------------------------------------------
+  await click('b-auto-half');
+  if (!(await snap()).splitOn) await click('c-split');
+  const s4 = await snap();
+  check('auto split: both halves share the load', s4.splitOn && near(s4.pocket, 0.4449, 0.01) && near(s4.ligOff, 0.4449, 0.01), 'pocket ' + s4.pocket.toFixed(4) + ' ligand ' + s4.ligOff.toFixed(4));
+  check('auto split: clearance target reached and insertion path clear', near(s4.minClear, 0.2, 0.02) && s4.path !== null && s4.path > 0, 'clear ' + s4.minClear.toFixed(3) + ' path ' + (s4.path === null ? 'n/a' : s4.path.toFixed(3)));
+
+  // ---- magnets and pockets --------------------------------------------------------------
+  const pt = await page.evaluate(() => {
+    const a = window.__asm, n = a.splitN(), d = a.splitD(), c = a.LIG.c;
+    const l = Math.hypot(n.x, n.y), t1 = { x: n.y / l, y: -n.x / l, z: 0 };
+    const t2 = { x: n.y * t1.z - n.z * t1.y, y: n.z * t1.x - n.x * t1.z, z: n.x * t1.y - n.y * t1.x };
+    const k = d - (c.x * n.x + c.y * n.y + c.z * n.z), base = { x: c.x + n.x * k, y: c.y + n.y * k, z: c.z + n.z * k };
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 20000; i++) {
+      const u = (rnd() - 0.5) * 80, v = (rnd() - 0.5) * 80;
+      const p = { x: base.x + t1.x * u + t2.x * v, y: base.y + t1.y * u + t2.y * v, z: base.z + t1.z * u + t2.z * v };
+      if (a.SDFR.at(p.x, p.y, p.z) < -7 && Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) > 12) return [p.x, p.y, p.z];
+    }
+    return null;
+  });
+  await page.evaluate((p) => {
+    const a = window.__asm, V = window.THREE ? (x, y, z) => new THREE.Vector3(x, y, z) : a.V3;
+    a.addPlanePair(V(p[0], p[1], p[2])); a.refresh();
+  }, pt);
+  const s5 = await snap();
+  const ui = await page.evaluate(() => ({ hd: document.getElementById('r-hd').value, hg: document.getElementById('r-hg').value, holes: document.getElementById('c-holes').checked, fd: document.getElementById('c-facedown').checked, hint: document.getElementById('hole-hint').textContent }));
+  check('plane pair adds one magnet per half', s5.magnets === 2, String(s5.magnets));
+  check('pocket controls default to depth 2.0 mm, gap 0.15 mm, holes and face-down on', ui.hd === '2' && ui.hg === '0.15' && ui.holes && ui.fd && ui.hint.includes('5.30 mm'), ui.hint.slice(0, 40));
+
+  // ---- STL exports ----------------------------------------------------------------------
+  const exportBoth = async () => { await click('b-stl-a'); await click('b-stl-b'); };
+  await click('b-stl-rec');
+  let f = await waitFiles(/^receptor_6w63_fit_.*\.stl$/, 1);
+  fs.renameSync(path.join(dl, f[0]), path.join(dl, 'whole.stl'));
+  await setChk('c-holes', false);
+  await exportBoth();
+  f = await waitFiles(/^receptor_6w63_half[AB]_facedown_.*\.stl$/, 2);
+  for (const x of f) fs.renameSync(path.join(dl, x), path.join(dl, 'plain' + x.match(/half([AB])/)[1] + '.stl'));
+  await setChk('c-holes', true);
+  await exportBoth();
+  f = await waitFiles(/^receptor_6w63_half[AB]_holes_facedown_.*\.stl$/, 2);
+  for (const x of f) fs.renameSync(path.join(dl, x), path.join(dl, 'holes' + x.match(/half([AB])/)[1] + '.stl'));
+  const whole = analyse(readSTL(path.join(dl, 'whole.stl')));
+  const prism = 16 * 2.65 * 2.65 * Math.sin(Math.PI / 16) * 2.0;        // 32-gon pocket, radius 2.5 + 0.15 mm, depth 2.0 mm
+  let sum = 0;
+  for (const h of ['A', 'B']) {
+    const p = analyse(readSTL(path.join(dl, 'plain' + h + '.stl'))), q = analyse(readSTL(path.join(dl, 'holes' + h + '.stl')));
+    sum += p.vol;
+    check('half ' + h + ': closed solid, cut face on the bed and centred', p.open === 0 && q.open === 0 && near(q.z0, 0, 1e-3) && near(q.cx, 0, 1e-3) && near(q.cy, 0, 1e-3), 'open ' + p.open + '/' + q.open + ' z0 ' + q.z0.toFixed(4) + ' centre ' + q.cx.toFixed(3) + ',' + q.cy.toFixed(3));
+    check('half ' + h + ': pocket removes exactly one magnet volume', near(p.vol - q.vol, prism, 0.05 * prism), (p.vol - q.vol).toFixed(3) + ' vs ' + prism.toFixed(3));
+    check('half ' + h + ': cut face faces outwards', q.inward < 1.0, q.inward.toFixed(3) + ' mm^2 inward');
+  }
+  check('halves add up to the whole receptor', near(sum, whole.vol, 0.001 * whole.vol) && near(whole.vol, 34415.6, 5), sum.toFixed(1) + ' vs ' + whole.vol.toFixed(1));
+
+  // ---- configuration round trip ---------------------------------------------------------
+  await click('b-config');
+  f = await waitFiles(/^asm-config\.json$/, 1);
+  const cfg = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
+  check('config carries pose, fit, magnets and pocket settings', cfg.pose && cfg.fit && cfg.magnets.length === 2 && cfg.holes && cfg.holes.depth_mm === 2 && cfg.holes.gap_mm === 0.15 && cfg.holes.enabled === true && cfg.holes.face_down === true, JSON.stringify(cfg.holes));
+  await setRange('r-px', 1); await setChk('c-holes', false); await setRange('r-hd', 4);
+  const input = await page.$('#f-config');
+  await input.uploadFile(path.join(dl, f[0]));
+  await sleep(1500);
+  const s6 = await snap();
+  const ui2 = await page.evaluate(() => ({ hd: document.getElementById('r-hd').value, holes: document.getElementById('c-holes').checked }));
+  check('importing the config restores pose, fit and pockets', s6.pose[0] === 0 && s6.holes && near(s6.pocket, s4.pocket, 1e-9) && s6.magnets === 2 && ui2.hd === '2' && ui2.holes, JSON.stringify(s6.pose) + ' pocket ' + s6.pocket.toFixed(4));
+
+  // ---- loading another model at run time (optional capability) ---------------------------
+  if (await page.evaluate(() => typeof window.__asm.loadBundle === 'function')) {
+    await page.evaluate(async () => { await window.__asm.loadBundle(document.getElementById('asm-data').textContent); });
+    const s7 = await snap();
+    check('reloading the bundle resets the session', s7.magnets === 0 && !s7.splitOn && s7.pocket === 0 && near(s7.minClear, s0.minClear, 1e-6) && s7.names[0] === '6W63', 'magnets ' + s7.magnets + ' clear ' + s7.minClear.toFixed(4));
+  } else console.log('skip  runtime model loading (loadBundle not implemented)');
+
+  check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+} catch (err) {
+  failed++;
+  console.log('FAIL  test run aborted: ' + (err && err.stack ? err.stack : err));
+} finally {
+  await browser.close();
+  fs.rmSync(dl, { recursive: true, force: true });
+}
+console.log(failed ? failed + ' check(s) failed' : 'all checks passed');
+process.exit(failed ? 1 : 0);

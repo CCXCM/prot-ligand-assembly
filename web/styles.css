@@ -84,6 +84,20 @@ button:disabled { opacity: .4; cursor: default; }
 .hint[data-s=warn] { color: var(--amber); }
 .hint[data-s=ok] { color: var(--ok); }
 
+/* server-mode import form */
+.server-head { margin: 0 0 9px; font-weight: 600; font-size: 12px; letter-spacing: .04em; color: var(--ink-2); }
+.server-import .row > label { width: 70px; }
+.server-import input[type=file],
+.server-import input[type=text] { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 2px; padding: 3px 6px; font: inherit; font-size: 11.5px; color: var(--ink); }
+.server-import input[type=file] { color: var(--ink-2); cursor: pointer; }
+.server-import input[type=text]::placeholder { color: var(--ink-3); }
+.server-import input[type=file]::file-selector-button { margin-right: 6px; padding: 1px 7px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel-3); color: var(--ink-2); font: inherit; cursor: pointer; }
+.server-import input[type=file]::file-selector-button:hover { border-color: var(--amber); color: var(--amber); }
+.server-status { white-space: pre-line; min-height: 1.6em; }
+.server-status[data-s=busy] { color: var(--amber); }
+.server-status[data-s=ok] { color: var(--ok); }
+.server-status[data-s=err] { color: var(--bad); }
+
 /* part rows */
 .part { padding: 9px 0 10px; border-bottom: 1px dashed var(--line); }
 .part:first-of-type { padding-top: 0; }
@@ -219,6 +233,8 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .fatal[hidden] { display: none; }
 .fatal b { display: block; margin-bottom: 8px; font-size: 16px; }
 .fatal code { font: 12px var(--f-mono); color: var(--amber); }
+.fatal.info { color: var(--ink-2); }
+.fatal.info b { color: var(--amber); }
 
 /* ---------- status bar ---------- */
 .statusbar {
