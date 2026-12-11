@@ -34,6 +34,7 @@
     holeDepth: 2.0, holeGap: 0.15, holes: true, faceDown: true,   // magnet pockets in the exported halves
     split: { on: false, az: 0, el: 0, off: 0, explode: 0, travel: 0, showA: true, showB: true },
     magD: 5, magH: 2, pick: null,
+    post: { on: false, dia: 6, depth: 3, gap: 0.15, baseDia: 44, baseThk: 3, pos: { A: null, B: null } },   // detachable post + base
     printer: 'a1mini', nozzle: 0.4, bed: [180, 180, 180],
     magnets: [], nextMag: 1, imports: [], nextImp: 1,
   };
@@ -802,6 +803,39 @@
       if (SDFR.at(p.x, p.y, p.z) + aa(S.pocketOffset) > -aa(0.6)) { flash('这里不是实心区域，换个位置'); return; }
       const a = addPlanePair(p);
       flash('已放置磁铁对 #' + a.id + '（A 半 + B 半）');
+    } else if (S.pick === 'postA' || S.pick === 'postB') {
+      const side = S.pick === 'postA' ? 'A' : 'B';
+      if (!S.post.on) { flash('先启用“立柱与底座”'); return; }
+      if (!S.split.on) { flash('先在“拆分”页启用拆分'); return; }
+      const hr = S.showRec ? march(o, dir, 'rec') : null;
+      if (!hr) return;
+      const p = hr.p, n = splitN(), d = splitD();
+      const s = p.x * n.x + p.y * n.y + p.z * n.z - d;
+      if (side === 'A' ? s > 0 : s < 0) { flash('点到的是另一半，请在 ' + side + ' 半上点选'); return; }
+      const prev = S.post.pos[side];
+      // a post stands in a dent of the lower skin: snap to the nearest local low
+      const spots = postFlatSpots(side);
+      let best = null;
+      for (const sp of spots) {
+        const dd = Math.hypot(sp.x - p.x, sp.y - p.y);
+        if (dd <= aa(12) && (!best || dd < best.dd)) best = { sp, dd };
+      }
+      if (!best) {
+        flash(side + ' 半附近没有可用的凹底（该半共有 ' + spots.length + ' 处凹底，请换个地方）');
+        return;
+      }
+      S.post.pos[side] = { x: best.sp.x, y: best.sp.y, z: best.sp.z };
+      const anchor = postAnchor(side);
+      const holeR = aa(S.post.dia / 2) + aa(S.post.gap);
+      const top = postColumnTop(side, best.sp.x, best.sp.y, holeR);
+      const room = top === null ? -1 : (top - (anchor.pole.z + anchor.rise)) * S.scale;
+      if (room < S.post.depth) {
+        S.post.pos[side] = prev;
+        flash('这个位置上方只剩 ' + num(Math.max(0, room), 1) + ' mm，放不下 ' + num(S.post.depth, 1) + ' mm 深的孔');
+        return;
+      }
+      setPick(null);
+      flash(side + ' 半立柱位置已设定' + (best.dd * S.scale > 0.5 ? '（吸附到最近的凹底，水平偏移 ' + num(best.dd * S.scale, 1) + ' mm）' : '') + '，该半共有 ' + spots.length + ' 处凹底');
     } else if (S.pick === 'surface') {
       const hr = S.showRec ? march(o, dir, 'rec') : null, hl = S.showLig ? march(o, dir, 'lig') : null;
       const hit = hr && hl ? (hr.t < hl.t ? hr : hl) : hr || hl;
@@ -823,9 +857,14 @@
     $('#stage').classList.toggle('picking', !!S.pick);
     $('#b-pick-plane').classList.toggle('on', S.pick === 'plane');
     $('#b-pick-surf').classList.toggle('on', S.pick === 'surface');
+    $('#b-pick-post-a').classList.toggle('on', S.pick === 'postA');
+    $('#b-pick-post-b').classList.toggle('on', S.pick === 'postB');
     const tag = $('#pick-tag');
     tag.hidden = !S.pick;
-    tag.textContent = S.pick === 'plane' ? '点选模式：在切面上放置磁铁对（Esc 取消）' : S.pick === 'surface' ? '点选模式：在受体 / 配体表面嵌入磁铁（Esc 取消）' : '';
+    tag.textContent = S.pick === 'plane' ? '点选模式：在切面上放置磁铁对（Esc 取消）'
+      : S.pick === 'surface' ? '点选模式：在受体 / 配体表面嵌入磁铁（Esc 取消）'
+      : S.pick === 'postA' ? '点选模式：在 A 半表面点选立柱位置（Esc 取消）'
+      : S.pick === 'postB' ? '点选模式：在 B 半表面点选立柱位置（Esc 取消）' : '';
   }
   // ------------------------------------------------------------------ UI helpers
   let flashTimer = 0;
@@ -911,10 +950,18 @@
     setRange('r-mh', S.magH, num(S.magH, 1));
     setRange('r-hd', S.holeDepth, num(S.holeDepth, 1));
     setRange('r-hg', S.holeGap, num(S.holeGap, 2));
+    setRange('r-pdia', S.post.dia, num(S.post.dia, 1));
+    setRange('r-pdep', S.post.depth, num(S.post.depth, 1));
+    setRange('r-pgap', S.post.gap, num(S.post.gap, 2));
+    setRange('r-bdia', S.post.baseDia, num(S.post.baseDia, 0));
+    setRange('r-bthk', S.post.baseThk, num(S.post.baseThk, 1));
     const checks = [['c-rec', S.showRec], ['c-lig', S.showLig], ['c-skel', S.showSkel], ['c-cav', S.showCav], ['c-mag', S.showMag],
       ['c-color', S.showColor], ['c-bed', S.showBed], ['c-axes', S.showAxes], ['c-wire', S.wire],
-      ['c-split', S.split.on], ['c-showa', S.split.showA], ['c-showb', S.split.showB], ['c-holes', S.holes], ['c-facedown', S.faceDown]];
+      ['c-split', S.split.on], ['c-showa', S.split.showA], ['c-showb', S.split.showB], ['c-holes', S.holes], ['c-facedown', S.faceDown],
+      ['c-post', S.post.on]];
     for (const [id, v] of checks) $('#' + id).checked = v;
+    $('#c-facedown').disabled = S.post.on;          // the post frame owns the orientation
+    $('#b-pick-post-a').disabled = $('#b-pick-post-b').disabled = !S.post.on;
     const rd = REC.hi.clone().sub(REC.lo).toArray().map((x) => x * S.scale), ld = ligandDims().map((x) => x * S.scale);
     $('#d-rec').textContent = dim3(rd);
     $('#d-lig').textContent = dim3(ld);
@@ -925,7 +972,29 @@
       (S.holeDepth < S.magH - 1e-9 ? '<b>孔深小于磁铁厚度（' + num(S.magH, 1) + ' mm），磁铁会露出切面。</b>' : '') +
       '清单里的“侧壁 / 底壁”按孔的尺寸计算。表面磁铁的孔暂不导出。';
     $('#b-stl-a').disabled = $('#b-stl-b').disabled = !S.split.on;
+    syncPostHint();
   }
+  function syncPostHint() {
+    const el = $('#post-hint');
+    if (!el) return;
+    if (!S.post.on) {
+      el.innerHTML = '一块<b>底板</b>带<b>两个立柱</b>，立柱分别插进 A 半、B 半外表面钻出的盲孔，底面平躺在床面上。立柱位置默认取各半的最低点，也可以用「拾取 A / B 柱位置」在模型表面手动点选。';
+      el.dataset.s = '';
+      return;
+    }
+    const plan = postPlan();
+    const flA = postFloorCheck('A'), flB = postFloorCheck('B');
+    const flTxt = (fl, side) => fl === null ? '' : (fl < 0
+      ? side + ' 孔底还剩 <b>' + num(-fl * S.scale, 2) + ' mm</b> 余料'
+      : '<b>' + side + ' 孔已穿出蛋白 ' + num(-fl * S.scale, 2) + ' mm</b>，请减小插入深度');
+    el.innerHTML = '一块<b>底板</b>带<b>两个立柱</b>，立柱分别插进 A 半、B 半外表面最低点钻出的 <b>⌀' + num(S.post.dia + 2 * S.post.gap, 2) + ' mm</b> 盲孔（深 ' + num(S.post.depth, 1) + ' mm，从孔口表面往下算），平顶落在孔底上。' +
+      '立柱位置：A ' + (S.post.pos.A ? '<b>手动指定</b>' : '自动（该半最低点）') + '，B ' + (S.post.pos.B ? '<b>手动指定</b>' : '自动（该半最低点）') + '，可用「拾取 A / B 柱位置」在模型表面点选。' +
+      '底板 ⌀' + num(S.post.baseDia, 1) + ' × ' + num(S.post.baseThk, 1) + ' mm，底面平躺在床面（导出时 z=0）；立柱高 A ' + num(plan.posts.A.len * S.scale, 1) + ' mm / B ' + num(plan.posts.B.len * S.scale, 1) + ' mm。' +
+      flTxt(flA, 'A') + '；' + flTxt(flB, 'B') + '。' +
+      '导出时底板与两个半体用同一坐标系（Z 向上），此时“切面朝下”不生效。';
+    el.dataset.s = flA === null ? '' : (flA < 0 && flB < 0 ? 'ok' : 'warn');
+  }
+
 
   function syncReadouts() {
     const mc = stats.minClear, tgt = S.target;
@@ -980,6 +1049,14 @@
       add('受体（整体）', REC.hi.clone().sub(REC.lo).toArray(), REC.volume);
     }
     add('配体', ligandDims(), LIG.volume * Math.pow(S.ligScale, 3));
+    if (S.post.on) {
+      const plan = postPlan();
+      const thk = S.post.baseThk;
+      const hA = plan.posts.A.len * S.scale, hB = plan.posts.B.len * S.scale;
+      const d = [S.post.baseDia, S.post.baseDia, thk + Math.max(hA, hB)];
+      const vol = (Math.PI * Math.pow(S.post.baseDia / 2, 2) * thk + Math.PI * Math.pow(S.post.dia / 2, 2) * (hA + hB)) / 1000;
+      rows.push({ name: '底座 + 双立柱', d, vol, ok: fits(d) });
+    }
     for (const im of S.imports) {
       if (!im.visible) continue;
       const d = im.dims.map((x) => x * im.k * k);
@@ -1018,6 +1095,480 @@
         '<div>侧壁<b data-s="' + wallS(lat) + '">' + fmm(lat) + '</b></div><div>底壁<b data-s="' + wallS(end) + '">' + fmm(end) + '</b></div>' +
         '<div>' + (a.host === 'lig' ? '距受体' : '距配体') + '<b' + (a.host === 'lig' ? '' : ' data-s="' + wallS(other) + '"') + '>' + fmm(other) + '</b></div></div></div>';
     }).join('');
+  }
+
+  // ------------------------------------------------------------------ post + base (detachable support)
+  // One base plate carries both posts: it lies on the bed with a flat bottom face and every post
+  // enters the blind hole of its own half. The two posts differ in length because the halves sit
+  // at different heights on the model.
+  const POST_NS = 32;
+  const POST = {};
+  const POST_AXIS = new T.Vector3(0, 0, 1);          // the model vertical: the posts come in from below
+  function postBasis(dir) {
+    let e1 = new T.Vector3(0, 0, 1).cross(dir);
+    if (e1.length() < 1e-6) e1 = new T.Vector3(1, 0, 0).cross(dir);
+    e1.normalize();
+    return { u: dir.clone(), e1, e2: new T.Vector3().crossVectors(dir, e1) };
+  }
+  // The post enters a half at its lowest point, or at a hand picked spot. The skin climbs
+  // around that spot, so we also record the rise: the bore reaches the requested depth below the
+  // skin around the hole mouth.
+  function postAnchor(side) {
+    const n = splitN(), d = splitD();
+    const xyz = REC.geo.attributes.position.array;
+    const holeR = aa(S.post.dia / 2) + aa(S.post.gap);
+    const pick = S.post.pos && S.post.pos[side];
+    let bx = 0, by = 0, bz = Infinity;
+    if (pick) {                                     // the lowest skin under the picked spot
+      for (let i = 0; i < xyz.length; i += 3) {
+        const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
+        if (side === 'A' ? s > 0 : s < 0) continue;
+        const dx = xyz[i] - pick.x, dy = xyz[i + 1] - pick.y;
+        if (dx * dx + dy * dy > holeR * holeR) continue;
+        if (xyz[i + 2] < bz) { bz = xyz[i + 2]; bx = pick.x; by = pick.y; }
+      }
+      if (!isFinite(bz)) { bx = pick.x; by = pick.y; bz = pick.z; }
+    } else {                                        // the lowest point of the half
+      for (let i = 0; i < xyz.length; i += 3) {
+        const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
+        if (side === 'A' ? s > 0 : s < 0) continue;            // this vertex belongs to the other half
+        if (xyz[i + 2] < bz) { bz = xyz[i + 2]; bx = xyz[i]; by = xyz[i + 1]; }
+      }
+      if (!isFinite(bz)) { bx = 0; by = 0; bz = 0; }
+    }
+    let sz = Infinity;
+    for (let i = 0; i < xyz.length; i += 3) {
+      const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
+      if (side === 'A' ? s > 0 : s < 0) continue;
+      const dx = xyz[i] - bx, dy = xyz[i + 1] - by;
+      if (dx * dx + dy * dy < holeR * holeR) continue;        // inside the hole footprint
+      if (xyz[i + 2] < sz) sz = xyz[i + 2];
+    }
+    const rise = isFinite(sz) ? Math.max(0, sz - bz) : 0;    // the skin height at the hole mouth
+    return { pole: V3(bx, by, bz), rise, picked: !!pick, out: POST_AXIS.clone().negate(), inward: POST_AXIS.clone() };
+  }
+  // a coarse grid of the skin of one half: cell -> {min, max}
+  function postGrid(side) {
+    const n = splitN(), d = splitD();
+    const xyz = REC.geo.attributes.position.array, cell = aa(1);
+    const g = new Map();
+    for (let i = 0; i < xyz.length; i += 3) {
+      const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
+      if (side === 'A' ? s > 0 : s < 0) continue;
+      const key = Math.floor(xyz[i] / cell) + ',' + Math.floor(xyz[i + 1] / cell);
+      const e = g.get(key);
+      if (!e) g.set(key, { min: xyz[i + 2], max: xyz[i + 2] });
+      else { if (xyz[i + 2] < e.min) e.min = xyz[i + 2]; if (xyz[i + 2] > e.max) e.max = xyz[i + 2]; }
+    }
+    return g;
+  }
+  // The spots where a post can stand: a local low of the lower skin, so the bore starts below
+  // the surface and the post drops into a dent instead of hanging on a slope.
+  function postFlatSpots(side) {
+    const g = postGrid(side);
+    const holeR = aa(S.post.dia / 2) + aa(S.post.gap), cell = aa(1), R = Math.ceil(holeR / cell);
+    const out = [];
+    for (const [k, e] of g) {
+      const a = k.split(',').map(Number);
+      const cx = (a[0] + 0.5) * cell, cy = (a[1] + 0.5) * cell;
+      let low = Infinity, neighbour = Infinity;
+      for (let i = a[0] - R; i <= a[0] + R; i++) for (let j = a[1] - R; j <= a[1] + R; j++) {
+        const q = g.get(i + ',' + j);
+        if (!q) continue;
+        if (Math.hypot((i + 0.5) * cell - cx, (j + 0.5) * cell - cy) > holeR) continue;
+        if (q.min < low) low = q.min;
+        if (!(i === a[0] && j === a[1]) && q.min < neighbour) neighbour = q.min;
+      }
+      if (!isFinite(low) || !isFinite(neighbour)) continue;
+      if (neighbour <= low + 1e-9) continue;                 // not a local low
+      out.push({ x: cx, y: cy, z: low });
+    }
+    return out;
+  }
+  // the top of the material column at (x,y): how much room a bore has there
+  function postColumnTop(side, x, y, r) {
+    const n = splitN(), d = splitD();
+    const xyz = REC.geo.attributes.position.array, r2 = r * r;
+    let top = -Infinity;
+    for (let i = 0; i < xyz.length; i += 3) {
+      const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
+      if (side === 'A' ? s > 0 : s < 0) continue;
+      const dx = xyz[i] - x, dy = xyz[i + 1] - y;
+      if (dx * dx + dy * dy > r2) continue;
+      if (xyz[i + 2] > top) top = xyz[i + 2];
+    }
+    return isFinite(top) ? top : null;
+  }
+  // the lowest skin (of either half) under a disc of radius r around (x,y)
+  function postLowestUnder(x, y, r) {
+    const xyz = REC.geo.attributes.position.array, r2 = r * r;
+    let z = Infinity;
+    for (let i = 0; i < xyz.length; i += 3) {
+      const dx = xyz[i] - x, dy = xyz[i + 1] - y;
+      if (dx * dx + dy * dy > r2) continue;
+      if (xyz[i + 2] < z) z = xyz[i + 2];
+    }
+    return isFinite(z) ? z : 0;
+  }
+  // The shared plan: one plate with two posts. The plate top sits as high as the skin under its
+  // footprint allows, so the plate never touches the model.
+  function postPlan() {
+    const A = postAnchor('A'), B = postAnchor('B');
+    const C = new T.Vector3((A.pole.x + B.pole.x) / 2, (A.pole.y + B.pole.y) / 2, 0);
+    const baseR = aa(S.post.baseDia / 2), postR = aa(S.post.dia / 2), depth = aa(S.post.depth);
+    const top = postLowestUnder(C.x, C.y, baseR);
+    const bottom = top - aa(S.post.baseThk);
+    const posts = {};
+    for (const side of ['A', 'B']) {
+      const a = side === 'A' ? A : B;
+      const floor = a.pole.z + a.rise + depth;                // the flat bottom of the bore
+      posts[side] = { anchor: a, floor, len: floor - top };
+    }
+    return { A, B, C, baseR, postR, depth, top, bottom, posts };
+  }
+  // the export frame with posts: the model keeps its own orientation and +Z stays up
+  function postFrame() {
+    return { X: AX.X.clone(), Y: AX.Y.clone(), Z: AX.Z.clone() };
+  }
+  // Sutherland-Hodgman clip against the half space {p : n.p <= d}; returns both sides.
+  // hits collects the edge crossings created by the clip.
+  function clipBoth(poly, n, d, hits) {
+    const inn = [], out = [];
+    const m = poly.length;
+    for (let i = 0; i < m; i++) {
+      const a = poly[i], b = poly[(i + 1) % m];
+      const da = n.x * a[0] + n.y * a[1] + n.z * a[2] - d;
+      const db = n.x * b[0] + n.y * b[1] + n.z * b[2] - d;
+      const aIn = da <= 0, bIn = db <= 0;
+      if (aIn) inn.push(a); else out.push(a);
+      if (aIn !== bIn) {
+        const t = da / (da - db);
+        const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        inn.push(p); out.push(p);
+        if (hits) hits.push(p);
+      }
+    }
+    return { inn, out };
+  }
+  function fanEmit(out, poly) {
+    for (let i = 1; i + 1 < poly.length; i++) {
+      const a = poly[0], b = poly[i], c = poly[i + 1];
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      if (Math.abs(nx) + Math.abs(ny) + Math.abs(nz) < 1e-14) continue;
+      out.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    }
+  }
+  function triNrm(t, o) {
+    const ax = t[o], ay = t[o + 1], az = t[o + 2];
+    const ux = t[o + 3] - ax, uy = t[o + 4] - ay, uz = t[o + 5] - az;
+    const vx = t[o + 6] - ax, vy = t[o + 7] - ay, vz = t[o + 8] - az;
+    return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  }
+  function swapVerts(t, o, i, j) {
+    for (let c = 0; c < 3; c++) { const q = t[o + i * 3 + c]; t[o + i * 3 + c] = t[o + j * 3 + c]; t[o + j * 3 + c] = q; }
+  }
+
+  // Drill a blind hole into a half: everything inside a polygonal cylinder is removed and the
+  // wall plus a flat bottom are rebuilt, so the post fits into it.
+  function drillPostHole(tris, anchor, holeR, depth) {
+    const B = postBasis(anchor.inward), u = B.u, e1 = B.e1, e2 = B.e2, pole = anchor.pole;
+    const uPole = u.dot(pole), NS = POST_NS, out = [];
+    const poly2 = [];
+    for (let i = 0; i < NS; i++) { const a = i / NS * Math.PI * 2; poly2.push([Math.cos(a) * holeR, Math.sin(a) * holeR]); }
+    const planes = [];
+    planes.push({ n: u, d: uPole + depth, face: -1, radial: false });   // the depth cut comes first
+    for (let i = 0; i < NS; i++) {
+      const p0 = poly2[i], p1 = poly2[(i + 1) % NS];
+      let nx = p1[1] - p0[1], ny = -(p1[0] - p0[0]);
+      const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      const n3 = new T.Vector3().addScaledVector(e1, nx).addScaledVector(e2, ny);
+      planes.push({ n: n3, d: n3.dot(pole) + nx * p0[0] + ny * p0[1], face: i, radial: true });
+    }
+    const faceHits = new Array(NS);
+    const nT = tris.length / 9;
+    for (let t = 0; t < nT; t++) {
+      const o = t * 9;
+      const P = [[tris[o], tris[o + 1], tris[o + 2]], [tris[o + 3], tris[o + 4], tris[o + 5]], [tris[o + 6], tris[o + 7], tris[o + 8]]];
+      let uMin = Infinity, rMin = Infinity;
+      for (const p of P) {
+        const dx = p[0] - pole.x, dy = p[1] - pole.y, dz = p[2] - pole.z;
+        const du = dx * u.x + dy * u.y + dz * u.z;
+        const r = Math.hypot(dx - du * u.x, dy - du * u.y, dz - du * u.z);
+        if (du < uMin) uMin = du;
+        if (r < rMin) rMin = r;
+      }
+      if (uMin > depth || rMin > holeR) { fanEmit(out, P); continue; }
+      // Keep everything outside the cylinder. T \ K is peeled off one convex piece per
+      // half space, so the pieces stay disjoint and the surface stays watertight.
+      let R = P;
+      for (const pl of planes) {
+        if (R.length < 3) break;
+        const h = pl.radial ? (faceHits[pl.face] || (faceHits[pl.face] = [])) : null;
+        const c = clipBoth(R, pl.n, pl.d, h);
+        if (c.out.length >= 3) fanEmit(out, c.out);
+        R = c.inn;
+      }
+      // R is the part inside the cylinder: it is replaced by the wall and the flat bottom
+    }
+    // hole wall: the strip where the surface met the cylinder
+    for (let i = 0; i < NS; i++) {
+      const hits = faceHits[i];
+      if (!hits || hits.length < 2) continue;
+      const p0 = poly2[i], p1 = poly2[(i + 1) % NS];
+      const ex = p1[0] - p0[0], ey = p1[1] - p0[1], el = ex * ex + ey * ey;
+      const items = [];
+      for (const p of hits) {
+        const dx = p[0] - pole.x, dy = p[1] - pole.y, dz = p[2] - pole.z;
+        const du = dx * u.x + dy * u.y + dz * u.z;
+        const rx = dx - du * u.x, ry = dy - du * u.y, rz = dz - du * u.z;
+        const r1 = rx * e1.x + ry * e1.y + rz * e1.z, r2 = rx * e2.x + ry * e2.y + rz * e2.z;
+        const t = ((r1 - p0[0]) * ex + (r2 - p0[1]) * ey) / el;
+        if (t < -1e-6 || t > 1 + 1e-6) continue;               // crossing outside this face
+        if (du > depth - 1e-6) continue;                       // crossing on the depth cut, not on the surface
+        items.push({ p, r1, r2, t });
+      }
+      items.sort((a, b) => a.t - b.t);
+      const chain = [];
+      for (const it of items) {
+        const last = chain[chain.length - 1];
+        if (last && Math.abs(last.t - it.t) < 1e-6) continue;
+        chain.push(it);
+      }
+      for (let k = 0; k + 1 < chain.length; k++) {
+        const ca = chain[k], cb = chain[k + 1];
+        const a = ca.p, b = cb.p;
+        // the bottom of the wall sits on the flat bottom disc: same radius, depth below the pole
+        const a2 = [pole.x + e1.x * ca.r1 + e2.x * ca.r2 + u.x * depth, pole.y + e1.y * ca.r1 + e2.y * ca.r2 + u.y * depth, pole.z + e1.z * ca.r1 + e2.z * ca.r2 + u.z * depth];
+        const b2 = [pole.x + e1.x * cb.r1 + e2.x * cb.r2 + u.x * depth, pole.y + e1.y * cb.r1 + e2.y * cb.r2 + u.y * depth, pole.z + e1.z * cb.r1 + e2.z * cb.r2 + u.z * depth];
+        const mid = [(a[0] + b[0] + b2[0] + a2[0]) / 4, (a[1] + b[1] + b2[1] + a2[1]) / 4, (a[2] + b[2] + b2[2] + a2[2]) / 4];
+        const dx = mid[0] - pole.x, dy = mid[1] - pole.y, dz = mid[2] - pole.z;
+        const du = dx * u.x + dy * u.y + dz * u.z;
+        const rx = dx - du * u.x, ry = dy - du * u.y, rz = dz - du * u.z;
+        const before = out.length;
+        fanEmit(out, [a, b, b2]);
+        fanEmit(out, [a, b2, a2]);
+        if (out.length > before) {
+          const n = triNrm(out, before);
+          if (n[0] * rx + n[1] * ry + n[2] * rz > 0) { swapVerts(out, before, 1, 2); swapVerts(out, before + 9, 1, 2); }
+        }
+      }
+    }
+    // hole bottom: flat disc at the far end
+    const bot = poly2.map((p) => {
+      const q = pole.clone().addScaledVector(e1, p[0]).addScaledVector(e2, p[1]).addScaledVector(u, depth);
+      return [q.x, q.y, q.z];
+    });
+    const bt = [];
+    fanEmit(bt, bot);
+    for (let i = 0; i < bt.length; i += 9) {
+      const n = triNrm(bt, i);
+      if (n[0] * u.x + n[1] * u.y + n[2] * u.z > 0) swapVerts(bt, i, 1, 2);
+    }
+    for (let i = 0; i < bt.length; i++) out.push(bt[i]);
+    return out;
+  }
+  // the post: a round base plate with a tapered pin standing on it
+  function buildPostPart(anchor, postR, uBase, uBaseTop, uTip, baseR) {
+    const B = postBasis(anchor.inward), u = B.u, e1 = B.e1, e2 = B.e2, pole = anchor.pole, NS = POST_NS;
+    const top = Math.max(uTip, uBaseTop + 0.01);
+    const ch = Math.min(aa(0.3), postR * 0.5, (top - uBaseTop) * 0.3);        // lead-in chamfer
+    const prof = [[uBase, 0], [uBase, baseR], [uBaseTop, baseR], [uBaseTop, postR - ch], [uBaseTop + ch, postR], [top, postR], [top, 0]];
+    const at = (uu, rr, a) => {
+      const c = Math.cos(a) * rr, s = Math.sin(a) * rr;
+      return [pole.x + e1.x * c + e2.x * s + u.x * uu, pole.y + e1.y * c + e2.y * s + u.y * uu, pole.z + e1.z * c + e2.z * s + u.z * uu];
+    };
+    const out = [];
+    for (let i = 0; i + 1 < prof.length; i++) {
+      const u0 = prof[i][0], r0 = prof[i][1], u1 = prof[i + 1][0], r1 = prof[i + 1][1];
+      const du = u1 - u0, dr = r1 - r0, nl = Math.hypot(du, dr) || 1;
+      const nu = -dr / nl, nr = du / nl;
+      for (let k = 0; k < NS; k++) {
+        const a0 = k / NS * Math.PI * 2, a1 = (k + 1) / NS * Math.PI * 2, am = (a0 + a1) / 2;
+        const A = at(u0, r0, a0), Bp = at(u0, r0, a1), C = at(u1, r1, a1), D = at(u1, r1, a0);
+        const ca = Math.cos(am), sa = Math.sin(am);
+        const want = [u.x * nu + (e1.x * ca + e2.x * sa) * nr, u.y * nu + (e1.y * ca + e2.y * sa) * nr, u.z * nu + (e1.z * ca + e2.z * sa) * nr];
+        const before = out.length;
+        fanEmit(out, [A, Bp, C]);
+        fanEmit(out, [A, C, D]);
+        if (out.length > before) {
+          const n = triNrm(out, before);
+          if (n[0] * want[0] + n[1] * want[1] + n[2] * want[2] < 0) { swapVerts(out, before, 1, 2); swapVerts(out, before + 9, 1, 2); }
+        }
+      }
+    }
+    return out;
+  }
+
+  function trisToGeometry(tris) {
+    const g = new T.BufferGeometry();
+    const pos = new Float32Array(tris.length);
+    for (let i = 0; i < tris.length; i++) pos[i] = tris[i];
+    g.setAttribute('position', new T.BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    return g;
+  }
+  function initPostAssets() {
+    POST.mat = new T.MeshStandardMaterial({ color: 0xffb224, roughness: 0.45, metalness: 0.15, transparent: true, opacity: 0.42, side: T.DoubleSide });
+    POST.ringMat = new T.MeshBasicMaterial({ color: 0xffb224, transparent: true, opacity: 0.85, depthTest: false, side: T.DoubleSide });
+  }
+  function clearPostPreview() {
+    if (POST.base) { scene.remove(POST.base.mesh); POST.base.mesh.geometry.dispose(); POST.base = null; }
+    for (const k of ['A', 'B']) {
+      if (!POST[k]) continue;
+      scene.remove(POST[k].ring); POST[k].ring.geometry.dispose();
+      POST[k] = null;
+    }
+  }
+
+  // a vertical cylinder (axis +Z) between two levels, with optional caps
+  function vCyl(cx, cy, r, u0, u1, ns, capTop, capBot, out) {
+    for (let k = 0; k < ns; k++) {
+      const a0 = k / ns * Math.PI * 2, a1 = (k + 1) / ns * Math.PI * 2, am = (a0 + a1) / 2;
+      const A = [cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, u0];
+      const Bp = [cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, u0];
+      const Cc = [cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, u1];
+      const D = [cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, u1];
+      const before = out.length;
+      fanEmit(out, [A, Bp, Cc]);
+      fanEmit(out, [A, Cc, D]);
+      if (out.length > before) {
+        const n = triNrm(out, before);
+        if (n[0] * Math.cos(am) + n[1] * Math.sin(am) < 0) { swapVerts(out, before, 1, 2); swapVerts(out, before + 9, 1, 2); }
+      }
+    }
+    if (capTop) {
+      const c0 = out.length;
+      for (let k = 0; k < ns; k++) {
+        const a0 = k / ns * Math.PI * 2, a1 = (k + 1) / ns * Math.PI * 2;
+        fanEmit(out, [[cx, cy, u1], [cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, u1], [cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, u1]]);
+      }
+      for (let i = c0; i < out.length; i += 9) if (triNrm(out, i)[2] < 0) swapVerts(out, i, 1, 2);
+    }
+    if (capBot) {
+      const c0 = out.length;
+      for (let k = 0; k < ns; k++) {
+        const a0 = k / ns * Math.PI * 2, a1 = (k + 1) / ns * Math.PI * 2;
+        fanEmit(out, [[cx, cy, u0], [cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, u0], [cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, u0]]);
+      }
+      for (let i = c0; i < out.length; i += 9) if (triNrm(out, i)[2] > 0) swapVerts(out, i, 1, 2);
+    }
+  }
+  // The plate top: a disc with one circular hole per post. The holes are cut with a polar fan:
+  // a sector either reaches the rim or runs into a hole, where the near and far intersections
+  // with the hole circle rebuild the missing rim.
+  function baseTopFace(C, R, holes, z, out) {
+    const N = 96, angs = [];
+    for (let i = 0; i < N; i++) angs.push(i / N * Math.PI * 2);
+    for (const h of holes) {
+      const dx = h.x - C.x, dy = h.y - C.y, dist = Math.hypot(dx, dy);
+      if (dist <= h.r * 1.001) continue;
+      const base = Math.atan2(dy, dx), half = Math.asin(Math.min(0.999, h.r / dist)), tw = 2 * Math.PI;
+      angs.push(((base - half) % tw + tw) % tw, ((base + half) % tw + tw) % tw);
+    }
+    angs.sort((a, b) => a - b);
+    const list = [];
+    for (const a of angs) if (!list.length || a - list[list.length - 1] > 1e-9) list.push(a);
+    const ray = (a, h) => {
+      const ux = Math.cos(a), uy = Math.sin(a);
+      const fx = h.x - C.x, fy = h.y - C.y;
+      const b = fx * ux + fy * uy, c = fx * fx + fy * fy - h.r * h.r;
+      const disc = b * b - c;
+      if (disc < 0) return { near: b, far: b };              // tangent ray: the touch point
+      const s = Math.sqrt(disc);
+      return { near: b - s, far: b + s };
+    };
+    const rim = (a) => [C.x + Math.cos(a) * R, C.y + Math.sin(a) * R];
+    for (let i = 0; i < list.length; i++) {
+      const a0 = list[i], a1 = list[(i + 1) % list.length];
+      let am = (a0 + a1) / 2;
+      if (a1 < a0) am += Math.PI;
+      let hit = null;
+      for (const h of holes) { const r = ray(am, h); if (r.far - r.near > 1e-9 && r.near > 1e-9) { hit = { h, r }; break; } }
+      const o0 = rim(a0), o1 = rim(a1);
+      if (!hit) {
+        fanEmit(out, [[C.x, C.y, z], [o0[0], o0[1], z], [o1[0], o1[1], z]]);
+        continue;
+      }
+      const h = hit.h, r0 = ray(a0, h), r1 = ray(a1, h);
+      const i0 = [C.x + Math.cos(a0) * r0.near, C.y + Math.sin(a0) * r0.near];
+      const i1 = [C.x + Math.cos(a1) * r1.near, C.y + Math.sin(a1) * r1.near];
+      const f0 = [C.x + Math.cos(a0) * r0.far, C.y + Math.sin(a0) * r0.far];
+      const f1 = [C.x + Math.cos(a1) * r1.far, C.y + Math.sin(a1) * r1.far];
+      fanEmit(out, [[C.x, C.y, z], [i0[0], i0[1], z], [i1[0], i1[1], z]]);
+      fanEmit(out, [[f0[0], f0[1], z], [o0[0], o0[1], z], [o1[0], o1[1], z]]);
+      fanEmit(out, [[f0[0], f0[1], z], [o1[0], o1[1], z], [f1[0], f1[1], z]]);
+    }
+  }
+  // the merged base: a round plate with the two posts standing on it
+  function buildBasePart(plan) {
+    const out = [], C = plan.C, R = plan.baseR, T = plan.top, B = plan.bottom, NS = 64;
+    for (let k = 0; k < NS; k++) {                            // bottom face
+      const a0 = k / NS * Math.PI * 2, a1 = (k + 1) / NS * Math.PI * 2;
+      fanEmit(out, [[C.x, C.y, B], [C.x + Math.cos(a1) * R, C.y + Math.sin(a1) * R, B], [C.x + Math.cos(a0) * R, C.y + Math.sin(a0) * R, B]]);
+    }
+    vCyl(C.x, C.y, R, B, T, NS, false, false, out);          // outer wall
+    const holes = [];
+    for (const side of ['A', 'B']) {
+      const p = plan.posts[side].anchor.pole;
+      holes.push({ x: p.x, y: p.y, r: plan.postR });
+    }
+    baseTopFace(C, R, holes, T, out);                        // plate top with a hole per post
+    for (const side of ['A', 'B']) {                          // the two posts
+      const p = plan.posts[side], a = p.anchor.pole;
+      vCyl(a.x, a.y, plan.postR, T, p.floor, POST_NS, true, false, out);
+    }
+    return out;
+  }
+  function updatePostPreview() {
+    clearPostPreview();
+    if (!S.post.on || !REC.geo) return;
+    const plan = postPlan();
+    const mesh = new T.Mesh(trisToGeometry(buildBasePart(plan)), POST.mat);
+    mesh.renderOrder = 40; mesh.frustumCulled = false;
+    scene.add(mesh);
+    POST.base = { mesh };
+    for (const side of ['A', 'B']) {
+      const a = plan.posts[side].anchor;
+      const ring = new T.Mesh(new T.RingGeometry(plan.postR, plan.postR + aa(S.post.gap) + aa(0.4), 48), POST.ringMat);
+      ring.position.copy(a.pole).addScaledVector(a.out, aa(0.3));
+      ring.quaternion.setFromUnitVectors(AX.Z, a.inward);
+      ring.renderOrder = 41;
+      scene.add(ring);
+      POST[side] = { ring };
+    }
+  }
+  // Half geometry with the matching bore, in the export frame of the merged base.
+  function buildHalfExport(side) {
+    const h = buildHalf(side, { holes: S.holes });
+    const res = { half: h, anchor: null, holeR: 0, depth: 0, baseZ: 0 };
+    let plan = null;
+    if (S.post.on) {
+      plan = postPlan();
+      const a = plan.posts[side].anchor;
+      res.anchor = a;
+      const holeR = plan.postR + aa(S.post.gap);
+      h.tris = drillPostHole(h.tris, a, holeR, a.rise + plan.depth);
+      res.holeR = holeR; res.depth = plan.depth; res.baseZ = plan.bottom;
+    }
+    const f = S.post.on ? postFrame() : orientFrame(side, S.faceDown);
+    frameApply(h.tris, f);
+    const bb = frameBounds(h.tris);
+    // with posts the halves keep the origin of the shared base, so they stay aligned on the bed
+    const dx = S.post.on ? -plan.C.x : -(bb.min[0] + bb.max[0]) / 2;
+    const dy = S.post.on ? -plan.C.y : -(bb.min[1] + bb.max[1]) / 2;
+    const dz = S.post.on ? -plan.bottom : -bb.min[2];         // the base plate rests on the bed
+    shiftTris(h.tris, dx, dy, dz);
+    return res;
+  }
+  // material left under the hole bottom, read from the receptor distance field
+  function postFloorCheck(side) {
+    if (!S.post.on) return null;
+    const anchor = postAnchor(side);
+    const depth = aa(S.post.depth), dR = aa(S.pocketOffset);
+    const p = anchor.pole.clone().addScaledVector(anchor.inward, anchor.rise + depth);
+    return SDFR.at(p.x, p.y, p.z) + dR;
   }
 
   // ------------------------------------------------------------------ imports
@@ -1366,31 +1917,55 @@
     }
     return { tris: Float64Array.from(out), nTris: out.length / 9, loops: loops.length, open: open.length, capTris, repaired, flipped, segs: segs.length / 2, cutVerts: nC, holes: circles.length, skipped: Array.from(new Set(skipped)) };
   }
-  // rotate a half so its cut face lies on z = 0 facing straight down, centred in x/y (proper rotation, no mirroring)
-  function orientFaceDown(tris, side) {
-    const Z = splitN().multiplyScalar(side === 'A' ? -1 : 1);                 // new +Z points from the cut face into the solid
+  // Orientation frame of an exported half: new +Z points from the cut face into the solid
+  // (face down) or away from it (cut face up). Proper rotation, no mirroring.
+  function orientFrame(side, faceDown) {
+    const Z = splitN().multiplyScalar((side === 'A' ? -1 : 1) * (faceDown ? 1 : -1));
     let X = new T.Vector3().crossVectors(AX.Z, Z);
     if (X.length() < 1e-3) X = new T.Vector3().crossVectors(AX.Y, Z);
     X.normalize();
     const Y = new T.Vector3().crossVectors(Z, X);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity;
+    return { X, Y, Z };
+  }
+  function frameApply(tris, f) {
     for (let i = 0; i < tris.length; i += 3) {
       const x = tris[i], y = tris[i + 1], z = tris[i + 2];
-      const nx = x * X.x + y * X.y + z * X.z, ny = x * Y.x + y * Y.y + z * Y.z, nz = x * Z.x + y * Z.y + z * Z.z;
-      tris[i] = nx; tris[i + 1] = ny; tris[i + 2] = nz;
-      if (nx < x0) x0 = nx; if (nx > x1) x1 = nx; if (ny < y0) y0 = ny; if (ny > y1) y1 = ny; if (nz < z0) z0 = nz;
+      tris[i] = x * f.X.x + y * f.X.y + z * f.X.z;
+      tris[i + 1] = x * f.Y.x + y * f.Y.y + z * f.Y.z;
+      tris[i + 2] = x * f.Z.x + y * f.Z.y + z * f.Z.z;
     }
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    for (let i = 0; i < tris.length; i += 3) { tris[i] -= cx; tris[i + 1] -= cy; tris[i + 2] -= z0; }
+  }
+  function frameBounds(tris) {
+    const b = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+    for (let i = 0; i < tris.length; i += 3) for (let a = 0; a < 3; a++) {
+      const v = tris[i + a];
+      if (v < b.min[a]) b.min[a] = v;
+      if (v > b.max[a]) b.max[a] = v;
+    }
+    return b;
+  }
+  function shiftTris(tris, dx, dy, dz) {
+    for (let i = 0; i < tris.length; i += 3) { tris[i] += dx; tris[i + 1] += dy; tris[i + 2] += dz; }
   }
   function exportHalf(side) {
     if (!S.split.on) { flash('先在“拆分”页启用拆分'); return; }
-    const h = buildHalf(side, { holes: S.holes });
-    if (S.faceDown) orientFaceDown(h.tris, side);
-    const tag = 'receptor_6w63_half' + side + (S.holes ? '_holes' : '') + (S.faceDown ? '_facedown' : '') + '_fit_' + num(S.scale, 2) + 'mm-per-A';
+    const r = buildHalfExport(side);
+    const h = r.half;
+    const tag = 'receptor_6w63_half' + side + (S.holes ? '_holes' : '') + (S.post.on ? '_post' : '') + (S.faceDown && !S.post.on ? '_facedown' : '') + '_fit_' + num(S.scale, 2) + 'mm-per-A';
     writeSTL(h.tris, S.scale, tag + '.stl');
-    flash('已导出 ' + tag + '.stl（' + h.nTris + ' 个三角形，' + (h.holes ? '含 ' + h.holes + ' 个磁铁孔' : '未打孔') + (h.repaired ? '，切面自动修补 ' + h.repaired + ' 处' : '') +
+    flash('已导出 ' + tag + '.stl（' + (h.tris.length / 9) + ' 个三角形，' + (h.holes ? '含 ' + h.holes + ' 个磁铁孔' : '未打孔') + (S.post.on ? '，含 ⌀' + num(S.post.dia + 2 * S.post.gap, 2) + ' mm 立柱孔（深 ' + num(S.post.depth, 1) + ' mm）' : '') + (h.repaired ? '，切面自动修补 ' + h.repaired + ' 处' : '') +
       (h.skipped.length ? '；磁铁 #' + h.skipped.join('、#') + ' 的孔会穿透或重叠，未导出' : '') + (h.open ? '；有 ' + h.open + ' 条轮廓未闭合，请检查' : '') + '）');
+  }
+  function exportBase() {
+    if (!S.split.on) { flash('先在“拆分”页启用拆分'); return; }
+    if (!S.post.on) { flash('先启用“立柱与底座”'); return; }
+    const plan = postPlan();
+    const tris = buildBasePart(plan);
+    frameApply(tris, postFrame());
+    shiftTris(tris, -plan.C.x, -plan.C.y, -plan.bottom);
+    const tag = 'post_base_double_dia' + num(S.post.dia, 1) + '_depth' + num(S.post.depth, 1) + '_' + num(S.scale, 2) + 'mm-per-A';
+    writeSTL(tris, S.scale, tag + '.stl');
+    flash('已导出 ' + tag + '.stl（底板 ⌀' + num(S.post.baseDia, 1) + ' × ' + num(S.post.baseThk, 1) + ' mm，立柱 ⌀' + num(S.post.dia, 1) + ' mm：A 高 ' + num(plan.posts.A.len * S.scale, 1) + ' mm / B 高 ' + num(plan.posts.B.len * S.scale, 1) + ' mm，底面落在 z=0，与两个半体同一坐标系）');
   }
   function exportConfig() {
     const n = splitN(), w = { pos: V3(), axis: V3() };
@@ -1402,6 +1977,7 @@
       fit: { ligand_scale: S.ligScale, ligand_offset_mm: S.ligOffset, pocket_offset_mm: S.pocketOffset },
       pose: { translate_mm: S.pose.t.slice(), rotate_deg: S.pose.r.slice() },
       holes: { depth_mm: S.holeDepth, gap_mm: S.holeGap, enabled: S.holes, face_down: S.faceDown },
+      post: { enabled: S.post.on, dia_mm: S.post.dia, depth_mm: S.post.depth, gap_mm: S.post.gap, base_dia_mm: S.post.baseDia, base_thk_mm: S.post.baseThk, pos_a: S.post.pos.A ? [S.post.pos.A.x, S.post.pos.A.y, S.post.pos.A.z] : null, pos_b: S.post.pos.B ? [S.post.pos.B.x, S.post.pos.B.y, S.post.pos.B.z] : null },
       split: { enabled: S.split.on, normal: n.toArray().map((v) => +v.toFixed(5)), d_mm: +(splitD() * S.scale).toFixed(3), explode_mm: S.split.explode },
       ligand_centroid_angstrom: LIG.c.toArray(),
       magnets: S.magnets.map((m) => {
@@ -1444,6 +2020,15 @@
     S.holeGap = clamp(val(ho.gap_mm, S.holeGap), 0, 0.6);
     S.holes = ho.enabled !== false;
     S.faceDown = ho.face_down !== false;
+    const po = cfg.post || {};
+    if (typeof po.enabled === 'boolean') S.post.on = po.enabled;
+    S.post.dia = clamp(val(po.dia_mm, S.post.dia), 2, 14);
+    S.post.depth = clamp(val(po.depth_mm, S.post.depth), 0.5, 12);
+    S.post.gap = clamp(val(po.gap_mm, S.post.gap), 0, 0.5);
+    S.post.baseDia = clamp(val(po.base_dia_mm, S.post.baseDia), 15, 120);
+    S.post.baseThk = clamp(val(po.base_thk_mm, S.post.baseThk), 1, 8);
+    S.post.pos.A = Array.isArray(po.pos_a) && po.pos_a.length === 3 ? { x: po.pos_a[0], y: po.pos_a[1], z: po.pos_a[2] } : null;
+    S.post.pos.B = Array.isArray(po.pos_b) && po.pos_b.length === 3 ? { x: po.pos_b[0], y: po.pos_b[1], z: po.pos_b[2] } : null;
     const sp = cfg.split || {}, nrm = vec(sp.normal);
     if (nrm && nrm.length() > 1e-6) {
       setSplitNormal(nrm.normalize());
@@ -1519,6 +2104,7 @@
     syncReadouts();
     syncPrint();
     syncFragments();
+    updatePostPreview();
     renderMagnets();
     renderImports();
     requestRender();
@@ -1708,6 +2294,17 @@
         refresh();
       });
     }
+    chk('c-post', (v) => { S.post.on = v; if (!v && (S.pick === 'postA' || S.pick === 'postB')) setPick(null); });
+    rng('r-pdia', (v) => { S.post.dia = v; });
+    rng('r-pdep', (v) => { S.post.depth = v; });
+    rng('r-pgap', (v) => { S.post.gap = v; });
+    rng('r-bdia', (v) => { S.post.baseDia = v; });
+    rng('r-bthk', (v) => { S.post.baseThk = v; });
+    on('b-post', 'click', () => exportBase());
+    on('b-pick-post-a', 'click', () => { if (!S.post.on) { flash('先启用“立柱与底座”'); return; } setPick('postA'); });
+    on('b-pick-post-b', 'click', () => { if (!S.post.on) { flash('先启用“立柱与底座”'); return; } setPick('postB'); });
+    on('b-post-auto', 'click', () => { S.post.pos.A = null; S.post.pos.B = null; refresh(); flash('立柱位置已恢复自动（各半最低点）'); });
+
     on('s-nozzle', 'change', (e) => { S.nozzle = parseFloat(e.target.value); refresh(); });
 
     $('#import-list').addEventListener('click', (e) => {
@@ -1767,12 +2364,13 @@
     buildBed();
     buildGizmo();
     initMagAssets();
+    initPostAssets();
     if (meta.split_presets && meta.split_presets[0]) setSplitNormal(V3(...meta.split_presets[0].n));
     initUI();
     resize();
     resetView();
     refresh();
-    window.__asm = { S, stats, META, REC, LIG, SDFR, SDFL, splitN, splitD, refresh, searchSplit, addPlanePair, addMagnet, setPick, solveFit, march, visibleRec, camera, raycaster, buildHalf, ready: true };
+    window.__asm = { S, stats, META, REC, LIG, SDFR, SDFL, splitN, splitD, refresh, searchSplit, addPlanePair, addMagnet, setPick, solveFit, march, visibleRec, camera, raycaster, buildHalf, drillPostHole, buildBasePart, postAnchor, postPlan, postFrame, postFlatSpots, postColumnTop, buildHalfExport, exportBase, ready: true };
   }
 
   boot().catch((err) => {
