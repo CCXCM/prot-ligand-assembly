@@ -75,6 +75,59 @@ function readSTL(file) {
   for (let i = 0; i < n; i++) { const o = 84 + i * 50 + 12; for (let k = 0; k < 9; k++) tris[i * 9 + k] = raw.readFloatLE(o + k * 4); }
   return tris;
 }
+// Pairs of non-adjacent triangles that intersect: a normal-offset shell folds over itself in tight
+// concavities and slicers report those faces as reversed. A height-field underside cannot produce them.
+function selfHits(t) {
+  const nT = t.length / 9;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
+  const V = [], K = [];
+  for (let i = 0; i < nT; i++) {
+    const o = 9 * i;
+    V.push([[t[o], t[o + 1], t[o + 2]], [t[o + 3], t[o + 4], t[o + 5]], [t[o + 6], t[o + 7], t[o + 8]]]);
+    K.push([key(o), key(o + 3), key(o + 6)]);
+  }
+  const segTri = (P, Q, A, B, C) => {
+    const d = sub(Q, P), e1 = sub(B, A), e2 = sub(C, A), h = cross(d, e2), det = dot(e1, h);
+    if (Math.abs(det) < 1e-12) return false;
+    const f = 1 / det, s = sub(P, A), u = f * dot(s, h);
+    if (u < -1e-9 || u > 1 + 1e-9) return false;
+    const q = cross(s, e1), v = f * dot(d, q);
+    if (v < -1e-9 || u + v > 1 + 1e-9) return false;
+    const tt = f * dot(e2, q);
+    return tt > 1e-9 && tt < 1 - 1e-9;
+  };
+  const touch = (A, B) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if (A[i] === B[j]) return true; return false; };
+  const hit = (A, B) => {
+    for (let i = 0; i < 3; i++) { const k = (i + 1) % 3; if (segTri(A[i], A[k], B[0], B[1], B[2])) return true; }
+    for (let i = 0; i < 3; i++) { const k = (i + 1) % 3; if (segTri(B[i], B[k], A[0], A[1], A[2])) return true; }
+    return false;
+  };
+  const CELL = 2, hash = new Map();
+  V.forEach((P, i) => {
+    const lo = [0, 1, 2].map((k) => Math.floor(Math.min(...P.map((p) => p[k])) / CELL));
+    const hi = [0, 1, 2].map((k) => Math.floor(Math.max(...P.map((p) => p[k])) / CELL));
+    for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) {
+      const k = x + ',' + y + ',' + z, l = hash.get(k);
+      if (l) l.push(i); else hash.set(k, [i]);
+    }
+  });
+  const seen = new Set();
+  let hits = 0;
+  for (const list of hash.values()) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const A = list[i], B = list[j];
+    if (A > B) continue;
+    const pk = A + ':' + B;
+    if (seen.has(pk)) continue;
+    seen.add(pk);
+    if (touch(K[A], K[B])) continue;
+    if (hit(V[A], V[B])) hits++;
+  }
+  return hits;
+}
+
 function analyse(t) {
   const nT = t.length / 9, key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
   const edges = new Map();
@@ -253,10 +306,19 @@ try {
   check('stand: the film plan is built', !!st && st.lift > 0 && st.stem >= 1 && st.top >= st.lift - 0.01 && st.size > 0 && st.vol > 0, JSON.stringify(st));
   await click('b-stand');
   f = await waitFiles(/^stand_fit_.*\.stl$/, 1);
-  const standA = analyse(readSTL(path.join(dl, f[0])));
+  const standTris = readSTL(path.join(dl, f[0]));
+  const standA = analyse(standTris);
   check('stand: closed solid with the bed at z=0', standA.open === 0 && near(standA.z0, 0, 1e-3) && standA.vol > 0, 'open ' + standA.open + ' z0 ' + standA.z0.toFixed(4));
   check('stand: exported volume matches the plan', near(standA.vol, st.vol, 0.01 * st.vol), standA.vol.toFixed(0) + ' vs ' + st.vol.toFixed(0) + ' mm3');
   check('stand: the flat bed faces down', standA.inward < 1, standA.inward.toFixed(3));
+  const st2 = await page.evaluate(() => {
+    const p = window.__asm.standPlan();
+    return { rings: p.rings, segs: p.segs, cell: p.cell, slopeCap: p.slopeCap, bottom: p.bottom, baseH: p.baseH, stem: p.stemLen, tri: p.tris.length / 9 };
+  });
+  check('stand: contact surface uses the fine raster', st2.rings >= 60 && st2.segs >= 160 && st2.cell <= 0.5 + 1e-9 && st2.tri > 25000, JSON.stringify({ rings: st2.rings, segs: st2.segs, cell: st2.cell, tri: st2.tri }));
+  check('stand: the underside clears the base and the stem', st2.bottom >= st2.baseH + 1 - 1e-6 && st2.stem >= 1 - 1e-6, 'bottom ' + st2.bottom.toFixed(2) + ' base ' + st2.baseH + ' stem ' + st2.stem.toFixed(2));
+  const hits = selfHits(standTris);
+  check('stand: no self-intersecting faces (no reversed faces in the slicer)', hits === 0, hits + ' intersecting pairs');
   fs.rmSync(path.join(dl, 'asm-config.json'), { force: true });
   await click('b-config');
   f = await waitFiles(/^asm-config\.json$/, 1);

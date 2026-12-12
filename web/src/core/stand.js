@@ -10,9 +10,10 @@ import { REC, LIGS } from './ctx.js';
 import { clamp } from './util.js';
 
 const DEG = Math.PI / 180;
-const CELL = 0.7;          // mm, envelope raster
-const N_RING = 30;         // polar rings of the plate
-const N_SEG = 80;          // polar segments
+const CELL_MIN = 0.5;      // mm, finest envelope raster
+const CELL_DIV = 60;       // at most about 60 cells per radius on large supports
+const N_RING = 60;         // polar rings of the plate
+const N_SEG = 160;         // polar segments
 const MIN_STEM = 1.0;      // mm
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -47,10 +48,10 @@ export function standPlan() {
   return plan;
 }
 
-// lower envelope of the complex over a disc (u,v,w in mm), rasterised at CELL
-function envelopeOf(parts, U, V, W, scale, u0, v0, r) {
-  const half = r, n = Math.round(2 * half / CELL) + 1;
-  const uMin = u0 - half, vMin = v0 - half, uMax = uMin + (n - 1) * CELL, vMax = vMin + (n - 1) * CELL;
+// lower envelope of the complex over a disc (u,v,w in mm), rasterised at `cell`
+function envelopeOf(parts, U, V, W, scale, u0, v0, r, cell) {
+  const half = r, n = Math.round(2 * half / cell) + 1;
+  const uMin = u0 - half, vMin = v0 - half, uMax = uMin + (n - 1) * cell, vMax = vMin + (n - 1) * cell;
   const env = new Float32Array(n * n).fill(Infinity);
   const P = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (const { pos, idx } of parts) {
@@ -67,12 +68,12 @@ function envelopeOf(parts, U, V, W, scale, u0, v0, r) {
       if (maxU < uMin || minU > uMax || maxV < vMin || minV > vMax) continue;
       const area2 = (bu - au) * (cv - av) - (cu - au) * (bv - av);
       if (Math.abs(area2) < 1e-9) continue;
-      const i0 = Math.max(0, Math.floor((minU - uMin) / CELL)), i1 = Math.min(n - 1, Math.ceil((maxU - uMin) / CELL));
-      const j0 = Math.max(0, Math.floor((minV - vMin) / CELL)), j1 = Math.min(n - 1, Math.ceil((maxV - vMin) / CELL));
+      const i0 = Math.max(0, Math.floor((minU - uMin) / cell)), i1 = Math.min(n - 1, Math.ceil((maxU - uMin) / cell));
+      const j0 = Math.max(0, Math.floor((minV - vMin) / cell)), j1 = Math.min(n - 1, Math.ceil((maxV - vMin) / cell));
       for (let i = i0; i <= i1; i++) {
-        const u = uMin + i * CELL;
+        const u = uMin + i * cell;
         for (let j = j0; j <= j1; j++) {
-          const v = vMin + j * CELL;
+          const v = vMin + j * cell;
           const lc = ((bu - au) * (v - av) - (bv - av) * (u - au)) / area2;
           const lb = ((u - au) * (cv - av) - (v - av) * (cu - au)) / area2;
           const la = 1 - lb - lc;
@@ -135,7 +136,8 @@ function buildPlan() {
   const supportR = clamp(st.supportR, 5, 120), supportT = clamp(st.supportT, 1, 12);
   const clearance = clamp(st.clearance, 0, 2), smooth = clamp(st.smooth, 0, 8);
   const baseH = clamp(st.baseH, 1, 15), baseR = clamp(st.baseR, 6, 150);
-  const env = envelopeOf(parts, U, V, up, scale, ax, ay, supportR);
+  const CELL = Math.max(CELL_MIN, supportR / CELL_DIV);        // keep the raster bounded on big supports
+  const env = envelopeOf(parts, U, V, up, scale, ax, ay, supportR, CELL);
   const { n, uMin: gu, vMin: gv } = env;
   // the soft film: min(exact envelope, blur) so it touches the convex bumps and bridges the small hollows
   let film = env.env;
@@ -180,15 +182,15 @@ function buildPlan() {
   }
   // the vertical placement: the model's lowest point above the bed (raised if the stem would be too short)
   const needLift = baseH + supportT + (filmMinW - wLow) + clearance + MIN_STEM;
-  const effLift = Math.max(clamp(st.lift, 5, 80), needLift);
-  const flatTop = effLift - clearance;                     // the film at the global lowest
+  let effLift = Math.max(clamp(st.lift, 5, 80), needLift);
+  let flatTop = effLift - clearance;                       // the film at the global lowest
   const filmZ = (w) => (w - wLow) + flatTop;
   // the platform height is manual: 0 = the lowest film (flat plate), 1 = the highest film (full soft
   // film contact). Dilate the film by the clearance margin first, so a raised platform's wall stands
   // outside the model's silhouette instead of cutting into it.
-  const platMin = filmZ(filmMinW), platMax = filmZ(filmMaxW);
+  let platMin = filmZ(filmMinW), platMax = filmZ(filmMaxW);
   const platFrac = clamp(st.platFrac, 0, 1);
-  const platform = platMin + platFrac * (platMax - platMin);
+  let platform = platMin + platFrac * (platMax - platMin);
   const marginCells = Math.max(2, Math.ceil((clearance + 1.2) / CELL));
   let dil = film;
   for (let it = 0; it < marginCells; it++) {
@@ -209,12 +211,16 @@ function buildPlan() {
     if (!changed) break;
   }
   const cellAt = (i, j) => (i < 0 || j < 0 || i >= n || j >= n ? Infinity : dil[i * n + j]);
-  // the top: the soft film capped by the platform level; outside the (dilated) footprint = the platform
+  // the top: the soft film capped by the platform level; outside the (dilated) footprint = the platform.
+  // Bilinear instead of the minimum of the four surrounding cells: the minimum left a CELL-sized staircase
+  // on the contact surface.
   const topZ = (u, v) => {
-    const i = Math.floor((u - gu) / CELL), j = Math.floor((v - gv) / CELL);
-    let w = Infinity;
-    for (let di = 0; di <= 1; di++) for (let dj = 0; dj <= 1; dj++) { const q = cellAt(i + di, j + dj); if (q < w) w = q; }
-    const z = isFinite(w) ? filmZ(w) : platform;
+    const x = (u - gu) / CELL, y = (v - gv) / CELL, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+    let sum = 0, wsum = 0;
+    const add = (ii, jj, w) => { const q = cellAt(ii, jj); if (isFinite(q) && w > 0) { sum += q * w; wsum += w; } };
+    add(i, j, (1 - fx) * (1 - fy)); add(i + 1, j, fx * (1 - fy));
+    add(i, j + 1, (1 - fx) * fy); add(i + 1, j + 1, fx * fy);
+    const z = wsum > 1e-9 ? filmZ(sum / wsum) : platform;
     return Math.min(z, platform);
   };
   // how much of the support disc is flat platform (a ring around the model's footprint)
@@ -255,7 +261,7 @@ function buildPlan() {
   }
   for (let i = 0; i < top.length; i++) for (let j = 0; j < N_SEG; j++) top[i][j] = Math.min(top[i][j], rawTop[i][j]);
   const ringZ = (i, j) => top[i][j];
-  const centre = Math.min((top[0][0] + top[0][N_SEG >> 1] + top[Math.min(1, top.length - 1)][0]) / 3, rawCentre);
+  let centre = Math.min((top[0][0] + top[0][N_SEG >> 1] + top[Math.min(1, top.length - 1)][0]) / 3, rawCentre);
   let topMax = 0;
   for (const row of top) for (const z of row) if (z > topMax) topMax = z;
   if (centre > topMax) topMax = centre;
@@ -264,8 +270,7 @@ function buildPlan() {
   if (centre < topMin) topMin = centre;
   // the underside is offset along the surface normal, so the wall keeps the requested thickness even on the
   // steep parts (a purely vertical offset would thin it to T*cos(theta) there)
-  const bottom = topMin - supportT;
-  const stemLen = Math.max(MIN_STEM, bottom - baseH);
+  let bottom, stemLen;                     // decided by the height-field underside below
   // ---- mesh ----
   const tris = [];
   const tri = (a, b, c) => { tris.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); };
@@ -276,28 +281,47 @@ function buildPlan() {
     return out;
   };
   const baseBot = ring(baseR, 0), baseTop = ring(baseR, baseH), stemBot = ring(stemR, baseH);
-  const chord = Math.sin(Math.PI / N_SEG);
+  // The underside is the material within thickness T of the support surface: the lower envelope of balls of
+  // radius T rolling under the top (for every (x, y) the lowest z whose distance to the top is T). It is a
+  // height field, so it cannot fold or self-intersect, it is smooth wherever the top is smooth (the creases
+  // of the top become rounded lips, not thin cones), and the wall is never thinner than T. A normal offset
+  // folds over itself in tight concavities (the reversed faces) and a slope-scaled vertical offset grows a
+  // thin spike under every steep crease.
+  const T2 = supportT * supportT, step = Math.max(CELL, supportT / 8), R = Math.ceil(supportT / step), offs = [];
+  for (let di = -R; di <= R; di++) for (let dj = -R; dj <= R; dj++) {
+    const dx = di * step, dy = dj * step, d2 = dx * dx + dy * dy;
+    if (d2 <= T2) offs.push([dx, dy, Math.sqrt(T2 - d2)]);
+  }
+  const envelope = (u, v) => {
+    let b = Infinity;
+    for (const o of offs) { const q = topZ(u + o[0], v + o[1]) - o[2]; if (q < b) b = q; }
+    return b;
+  };
   const topPts = [], botPts = [];
   let botMin = Infinity;
   for (let i = 0; i < rList.length; i++) {
     const r = rList[i], tp = [], bp = [];
     for (let j = 0; j < N_SEG; j++) {
       const a = j / N_SEG * Math.PI * 2, x = r * Math.cos(a), y = r * Math.sin(a), z = ringZ(i, j);
-      // the slope of the support surface (the top) from the structured grid
-      const i0 = Math.max(0, i - 1), i1 = Math.min(rList.length - 1, i + 1);
-      const fr = (ringZ(i1, j) - ringZ(i0, j)) / ((rList[i1] - rList[i0]) || 1);
-      const jm = (j + N_SEG - 1) % N_SEG, jp = (j + 1) % N_SEG;
-      const ft = (ringZ(i, jp) - ringZ(i, jm)) / (2 * r * chord || 1);
-      const fx = fr * Math.cos(a) - ft * Math.sin(a);
-      const fy = fr * Math.sin(a) + ft * Math.cos(a);
-      const s = Math.sqrt(1 + fx * fx + fy * fy);
-      const bz = z - supportT / s;
+      const bz = Math.min(z - supportT, envelope(ax + x, ay + y));
       tp.push([x, y, z]);
-      bp.push([x + supportT * fx / s, y + supportT * fy / s, bz]);
+      bp.push([x, y, bz]);
       if (bz < botMin) botMin = bz;
     }
     topPts.push(tp); botPts.push(bp);
   }
+  // The plate must clear the base: if the height-field underside dips below the stem's minimum, raise the
+  // whole plate (the stem grows) instead of letting the underside run into the base.
+  const deficit = Math.max(0, baseH + MIN_STEM - botMin);
+  if (deficit > 1e-9) {
+    for (const row of topPts) for (const p of row) p[2] += deficit;
+    for (const row of botPts) for (const p of row) p[2] += deficit;
+    topMin += deficit; topMax += deficit; centre += deficit;
+    platform += deficit; flatTop += deficit; platMin += deficit; platMax += deficit;
+    effLift += deficit; botMin += deficit;
+  }
+  bottom = botMin;
+  stemLen = Math.max(MIN_STEM, bottom - baseH);
   const outer = rList.length - 1;
   for (let j = 0; j < N_SEG; j++) {
     const k = (j + 1) % N_SEG;
@@ -333,7 +357,8 @@ function buildPlan() {
   return {
     U, V, W: up, scale, u0: ax, v0: ay, wLow, axis: mode, axisLabel: AXIS_LABEL[mode],
     baseH, baseR, stemR, supportR, supportT, clearance, smooth,
-    stemLen, effLift, flat: flatTop, platMin, platMax, platFrac, platform, pit: platform - topMin, platRing, availR, topMin, bottom: Math.min(bottom, botMin),
+    stemLen, effLift, flat: flatTop, platMin, platMax, platFrac, platform, pit: platform - topMin, platRing, availR, topMin, bottom,
+    rings: N_RING, segs: N_SEG, cell: CELL,
     topMax, volume: vol, size, lift: st.lift, clampedLift: effLift > st.lift + 1e-6,
     lowDist, lowInside: lowDist <= supportR, overhang: supportR > stemR + 1, tris,
   };
