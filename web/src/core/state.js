@@ -24,7 +24,8 @@ function defaults() {
     // anchor: the point the plane's offset is measured from (angstrom), null = the selected ligand's centre
     split: { on: false, az: 0, el: 0, off: 0, anchor: null, explode: 0, showA: true, showB: true },
     // shape-matched display stand (a separate printed part); el = 90 means the model +Z is up
-    stand: { on: false, az: 0, el: 90, axis: 'com', offU: 0, offV: 0, platFrac: 0.5, lift: 15, baseH: 3, baseR: 34, stemD: 14, supportR: 30, supportT: 3, clearance: 0.35, smooth: 2 },
+    stand: { on: false, type: 'shape', az: 0, el: 90, axis: 'com', offU: 0, offV: 0, platFrac: 0.5, lift: 15, baseH: 3, baseR: 34, stemD: 14, supportR: 30, supportT: 3, clearance: 0.35, smooth: 2,
+      post: { dia: 6, depth: 3, gap: 0.15, baseDia: 44, baseThk: 3 } },
     magD: 5, magH: 2, pick: null,
     printer: 'a1mini', nozzle: 0.4, bed: [180, 180, 180],
     magnets: [], nextMag: 1, imports: [], nextImp: 1,

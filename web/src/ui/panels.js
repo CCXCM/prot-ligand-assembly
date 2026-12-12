@@ -6,6 +6,7 @@ import { META, REC, LIGS } from '../core/ctx.js';
 import { splitN, splitD } from '../core/split.js';
 import { hostLigand, magnetWorld } from '../core/magnets.js';
 import { standPlan } from '../core/stand.js';
+import { postInfo } from '../core/post.js';
 import { refreshBed } from '../scene/bed.js';
 
 const NO_FIT = { scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] } };
@@ -97,7 +98,18 @@ export function syncUI() {
   setRange('r-s-stemd', stand.stemD, num(stand.stemD, 1));
   setRange('r-s-sr', stand.supportR, num(stand.supportR, 0));
   setRange('r-s-st', stand.supportT, num(stand.supportT, 1));
-  const platPlan = S.stand.on ? standPlan() : null;
+  setRange('r-pdia', stand.post.dia, num(stand.post.dia, 1));
+  setRange('r-pdep', stand.post.depth, num(stand.post.depth, 1));
+  setRange('r-pgap', stand.post.gap, num(stand.post.gap, 2));
+  setRange('r-bdia', stand.post.baseDia, num(stand.post.baseDia, 0));
+  setRange('r-bthk', stand.post.baseThk, num(stand.post.baseThk, 1));
+  const postMode = stand.type === 'post';
+  $('#s-s-type').value = stand.type;
+  $('#stand-shape').hidden = postMode;
+  $('#stand-post').hidden = !postMode;
+  $('#b-stand-view').hidden = postMode;
+  $('#b-stand').textContent = postMode ? '导出底板 + 立柱 STL' : '导出支架 STL';
+  const platPlan = S.stand.on && !postMode ? standPlan() : null;
   if (platPlan) {
     const el = $('#r-s-plat');
     el.min = platPlan.platMin.toFixed(2);
@@ -115,6 +127,7 @@ export function syncUI() {
     ['c-split', S.split.on], ['c-showa', S.split.showA], ['c-showb', S.split.showB], ['c-holes', S.holes], ['c-facedown', S.faceDown]];
   for (const [id, v] of checks) $('#' + id).checked = v;
   $('#c-stand').checked = stand.on;
+  $('#c-facedown').disabled = postMode;
 
   renderLigandRows(); renderChips(); renderExportButtons();
   const rd = REC.hi.clone().sub(REC.lo).toArray().map((x) => x * S.scale);
@@ -190,10 +203,19 @@ export function syncPrint() {
   }
   for (let i = 0; i < LIGS.length; i++) add(ligandLabel(i), ligandDims(i), LIGS[i].volume * Math.pow(S.ligands[i].scale, 3));
   if (S.stand.on) {
-    const p = standPlan();
-    if (p) {
-      const d = [p.size, p.size, p.topMax], bs = S.bed.slice().sort((x, y) => y - x), ds = d.slice().sort((x, y) => y - x);
-      rows.push({ name: '展示支架', d, vol: p.volume / 1000, ok: ds[0] <= bs[0] && ds[1] <= bs[1] && ds[2] <= bs[2] });
+    const bs = S.bed.slice().sort((x, y) => y - x);
+    if (S.stand.type === 'post') {
+      const info = postInfo();
+      if (info) {
+        const d = info.dims.slice().sort((x, y) => y - x);
+        rows.push({ name: '立柱底板', d: info.dims, vol: info.volume, ok: d[0] <= bs[0] && d[1] <= bs[1] && d[2] <= bs[2] });
+      }
+    } else {
+      const p = standPlan();
+      if (p) {
+        const d = [p.size, p.size, p.topMax], ds = d.slice().sort((x, y) => y - x);
+        rows.push({ name: '展示支架', d, vol: p.volume / 1000, ok: ds[0] <= bs[0] && ds[1] <= bs[1] && ds[2] <= bs[2] });
+      }
     }
   }
   for (const im of S.imports) {

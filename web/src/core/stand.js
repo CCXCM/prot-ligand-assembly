@@ -262,6 +262,8 @@ function buildPlan() {
   let topMin = Infinity;
   for (const row of top) for (const z of row) if (z < topMin) topMin = z;
   if (centre < topMin) topMin = centre;
+  // the underside is offset along the surface normal, so the wall keeps the requested thickness even on the
+  // steep parts (a purely vertical offset would thin it to T*cos(theta) there)
   const bottom = topMin - supportT;
   const stemLen = Math.max(MIN_STEM, bottom - baseH);
   // ---- mesh ----
@@ -274,12 +276,25 @@ function buildPlan() {
     return out;
   };
   const baseBot = ring(baseR, 0), baseTop = ring(baseR, baseH), stemBot = ring(stemR, baseH);
+  const chord = Math.sin(Math.PI / N_SEG);
   const topPts = [], botPts = [];
+  let botMin = Infinity;
   for (let i = 0; i < rList.length; i++) {
     const r = rList[i], tp = [], bp = [];
     for (let j = 0; j < N_SEG; j++) {
       const a = j / N_SEG * Math.PI * 2, x = r * Math.cos(a), y = r * Math.sin(a), z = ringZ(i, j);
-      tp.push([x, y, z]); bp.push([x, y, z - supportT]);
+      // the slope of the support surface (the top) from the structured grid
+      const i0 = Math.max(0, i - 1), i1 = Math.min(rList.length - 1, i + 1);
+      const fr = (ringZ(i1, j) - ringZ(i0, j)) / ((rList[i1] - rList[i0]) || 1);
+      const jm = (j + N_SEG - 1) % N_SEG, jp = (j + 1) % N_SEG;
+      const ft = (ringZ(i, jp) - ringZ(i, jm)) / (2 * r * chord || 1);
+      const fx = fr * Math.cos(a) - ft * Math.sin(a);
+      const fy = fr * Math.sin(a) + ft * Math.cos(a);
+      const s = Math.sqrt(1 + fx * fx + fy * fy);
+      const bz = z - supportT / s;
+      tp.push([x, y, z]);
+      bp.push([x + supportT * fx / s, y + supportT * fy / s, bz]);
+      if (bz < botMin) botMin = bz;
     }
     topPts.push(tp); botPts.push(bp);
   }
@@ -318,7 +333,7 @@ function buildPlan() {
   return {
     U, V, W: up, scale, u0: ax, v0: ay, wLow, axis: mode, axisLabel: AXIS_LABEL[mode],
     baseH, baseR, stemR, supportR, supportT, clearance, smooth,
-    stemLen, effLift, flat: flatTop, platMin, platMax, platFrac, platform, pit: platform - topMin, platRing, availR, topMin, bottom,
+    stemLen, effLift, flat: flatTop, platMin, platMax, platFrac, platform, pit: platform - topMin, platRing, availR, topMin, bottom: Math.min(bottom, botMin),
     topMax, volume: vol, size, lift: st.lift, clampedLift: effLift > st.lift + 1e-6,
     lowDist, lowInside: lowDist <= supportR, overhang: supportR > stemR + 1, tris,
   };

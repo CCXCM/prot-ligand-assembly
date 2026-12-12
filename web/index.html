@@ -237,8 +237,10 @@
         <div class="row" id="custom-bed" hidden><label>自定义</label><input type="number" id="n-bx" min="50" max="500" step="1" aria-label="床宽 X"><input type="number" id="n-by" min="50" max="500" step="1" aria-label="床深 Y"><input type="number" id="n-bz" min="50" max="500" step="1" aria-label="高度 Z"></div>
       </div>
       <div class="group">
-        <h3>展示支架（形状匹配）</h3>
+        <h3>展示支架</h3>
         <div class="row"><label class="check"><input type="checkbox" id="c-stand">启用展示支架（独立部件）</label></div>
+        <div class="row"><label for="s-s-type">支架类型</label><select id="s-s-type"><option value="shape">形状匹配（软膜 + 平台）</option><option value="post">打孔立柱（立柱 + 底板）</option></select></div>
+        <div id="stand-shape">
         <div class="row"><label for="r-s-az">底面方位</label><input type="range" id="r-s-az" min="0" max="360" step="1"><output id="o-s-az"></output><span class="unit">°</span></div>
         <div class="row"><label for="r-s-el">底面仰角</label><input type="range" id="r-s-el" min="-90" max="90" step="1"><output id="o-s-el"></output><span class="unit">°</span></div>
         <div class="row"><label for="r-s-lift">底面位置</label><input type="range" id="r-s-lift" min="5" max="60" step="0.5"><output id="o-s-lift"></output><span class="unit">mm</span></div>
@@ -253,6 +255,14 @@
         <div class="row"><label for="r-s-plat">支撑面高度</label><input type="range" id="r-s-plat" min="0" max="100" step="0.1"><output id="o-s-plat"></output><span class="unit">mm</span></div>
         <div class="row"><label for="r-s-smooth">贴合平滑</label><input type="range" id="r-s-smooth" min="0" max="8" step="0.5"><output id="o-s-smooth"></output><span class="unit">mm</span></div>
         <div class="row"><label for="r-s-clr">配合间隙</label><input type="range" id="r-s-clr" min="0" max="1" step="0.05"><output id="o-s-clr"></output><span class="unit">mm</span></div>
+        </div>
+        <div id="stand-post" hidden>
+        <div class="row"><label for="r-pdia">立柱直径</label><input type="range" id="r-pdia" min="2" max="12" step="0.5"><output id="o-pdia"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-pdep">孔深</label><input type="range" id="r-pdep" min="1" max="8" step="0.5"><output id="o-pdep"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-pgap">孔壁间隙</label><input type="range" id="r-pgap" min="0" max="0.5" step="0.01"><output id="o-pgap"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-bdia">底板直径</label><input type="range" id="r-bdia" min="20" max="120" step="1"><output id="o-bdia"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-bthk">底板厚度</label><input type="range" id="r-bthk" min="1" max="8" step="0.5"><output id="o-bthk"></output><span class="unit">mm</span></div>
+        </div>
         <div class="btnrow"><button id="b-stand">导出支架 STL</button><button id="b-stand-view">底面视图</button></div>
       </div>
       <div class="group">

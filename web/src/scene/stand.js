@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { scene } from '../core/ctx.js';
 import { S } from '../core/state.js';
 import { standPlan, standMatrix } from '../core/stand.js';
+import { postPreviewTris } from '../core/post.js';
 
 let mesh = null;
 
@@ -18,6 +19,18 @@ export function disposeStand() {
 export function updateStandPreview() {
   disposeStand();
   if (!S.stand.on) return;
+  const post = S.stand.type === 'post' ? postPreviewTris() : null;
+  if (S.stand.type === 'post') {
+    if (!post || !post.tris.length) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(post.tris), 3));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffb224, roughness: 0.55, metalness: 0.05, side: THREE.FrontSide });
+    mesh = new THREE.Mesh(geo, mat);
+    mesh.matrixAutoUpdate = false;
+    scene.add(mesh);
+    return;
+  }
   const plan = standPlan();
   if (!plan || !plan.tris.length) return;
   const geo = new THREE.BufferGeometry();

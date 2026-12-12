@@ -5,6 +5,7 @@ import { LIGS, REC, META } from '../core/ctx.js';
 import { num, slug } from '../core/util.js';
 import { buildHalf, orientFaceDown } from '../core/clip.js';
 import { standPlan } from '../core/stand.js';
+import { postBaseTris, postHalfSdfTris, postInfo } from '../core/post.js';
 import { trianglesFromGeometry, writeSTL } from '../core/stl.js';
 
 const fitTag = () => 'fit_' + num(S.scale, 2) + 'mm-per-A';
@@ -35,6 +36,7 @@ export function exportLigands() {
 // the stand is generated in millimetres already; its bed is z=0
 const FIT_SCALE = () => 'fit_' + num(S.scale, 2) + 'mm-per-A';
 export function exportStand() {
+  if (S.stand.type === 'post') return exportPostBase();
   const plan = standPlan();
   if (!plan) { flash(S.stand.on ? '还没有可用的模型' : '先在“打印”页启用展示支架'); return; }
   const tris = plan.tris;
@@ -47,9 +49,22 @@ export function exportHalf(side) {
   if (!META) { flash('还没有载入模型'); return; }
   if (!S.split.on) { flash('先在“拆分”页启用拆分'); return; }
   const h = buildHalf(side, { holes: S.holes });
-  if (S.faceDown) orientFaceDown(h.tris, side);
-  const tag = 'receptor_' + slug(META.receptor.name) + '_half' + side + (S.holes ? '_holes' : '') + (S.faceDown ? '_facedown' : '') + '_' + fitTag();
+  const post = S.stand.on && S.stand.type === 'post' ? postHalfSdfTris(side) : null;
+  if (post) h.tris = post.tris;
+  else if (S.faceDown) orientFaceDown(h.tris, side);
+  const tag = 'receptor_' + slug(META.receptor.name) + '_half' + side + (S.holes ? '_holes' : '') + (post ? '_post' : '') + (S.faceDown && !post ? '_facedown' : '') + '_' + fitTag();
   download(writeSTL(h.tris, S.scale), tag + '.stl');
-  flash('已导出 ' + tag + '.stl（' + h.nTris + ' 个三角形，' + (h.holes ? '含 ' + h.holes + ' 个磁铁孔' : '未打孔') + (h.repaired ? '，切面自动修补 ' + h.repaired + ' 处' : '') +
-    (h.skipped.length ? '；磁铁 #' + h.skipped.join('、#') + ' 的孔会穿透或重叠，未导出' : '') + (h.open ? '；有 ' + h.open + ' 条轮廓未闭合，请检查' : '') + '）');
+  flash('已导出 ' + tag + '.stl（' + (h.tris.length / 9) + ' 个三角形，' + (post ? (post.magnets ? '含 ' + post.magnets + ' 个磁铁孔、' : '') + '含 ⌀' + num(post.holeR * S.scale, 2) + ' mm 立柱孔（深 ' + num(post.depth * S.scale, 1) + ' mm）' : h.holes ? '含 ' + h.holes + ' 个磁铁孔' : '未打孔') +
+    (!post && h.repaired ? '，切面自动修补 ' + h.repaired + ' 处' : '') +
+    (!post && h.skipped.length ? '；磁铁 #' + h.skipped.join('、#') + ' 的孔会穿透或重叠，未导出' : '') + (!post && h.open ? '；有 ' + h.open + ' 条轮廓未闭合，请检查' : '') + '）');
+}
+
+export function exportPostBase() {
+  if (!S.split.on) { flash('先在“拆分”页启用拆分'); return; }
+  const r = postBaseTris();
+  if (!r) { flash('先在“打印”页启用展示支架（打孔立柱）'); return; }
+  const info = postInfo();
+  const tag = 'post_base_dia' + num(S.stand.post.dia, 1) + '_depth' + num(S.stand.post.depth, 1) + '_' + FIT_SCALE();
+  download(writeSTL(r.tris, S.scale), tag + '.stl');
+  flash('已导出 ' + tag + '.stl（底板 ⌀' + num(info.baseR * 2, 1) + ' × ' + num(S.stand.post.baseThk, 1) + ' mm，立柱 ⌀' + num(S.stand.post.dia, 1) + ' mm，底面 z=0）');
 }

@@ -57,6 +57,12 @@ export function initUI() {
   chk('c-holes', (v) => { S.holes = v; });
   chk('c-facedown', (v) => { S.faceDown = v; });
   chk('c-stand', (v) => { S.stand.on = v; });
+  on('s-s-type', 'change', (e) => { S.stand.type = e.target.value; refresh(); });
+  rng('r-pdia', (v) => { S.stand.post.dia = v; });
+  rng('r-pdep', (v) => { S.stand.post.depth = v; });
+  rng('r-pgap', (v) => { S.stand.post.gap = v; });
+  rng('r-bdia', (v) => { S.stand.post.baseDia = v; });
+  rng('r-bthk', (v) => { S.stand.post.baseThk = v; });
   rng('r-s-az', (v) => { S.stand.az = v; });
   rng('r-s-el', (v) => { S.stand.el = v; });
   rng('r-s-lift', (v) => { S.stand.lift = v; });

@@ -263,6 +263,32 @@ try {
   const cfgStand = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
   check('stand: settings round-trip through the config', cfgStand.stand && cfgStand.stand.enabled === true && cfgStand.stand.support_radius_mm === 30 && cfgStand.stand.stem_diameter_mm === 14 && cfgStand.stand.axis === 'com' && cfgStand.stand.platform_frac === 0.5, JSON.stringify(cfgStand.stand));
 
+  // ---- detachable post + base stand (the friend's hole support) ---------------------------
+  await page.evaluate(() => { const a = window.__asm, S = a.S; S.split.on = true; S.stand.on = true; S.stand.type = 'post'; a.refresh(); });
+  const post = await page.evaluate(() => {
+    const a = window.__asm, i = a.postInfo(), p = a.postPlan();
+    return p && i ? { auto: i.auto, baseR: i.baseR, spread: i.spread, rim: i.rim, top: i.top, bottom: i.bottom, lenA: i.lenA, lenB: i.lenB, dims: i.dims, vol: i.volume } : null;
+  });
+  check('post: the plan is built', !!post && post.auto && post.baseR > 0 && post.rim > 0 && post.lenA > 0 && post.lenB > 0 && post.dims[0] > 0 && post.vol > 0, JSON.stringify(post));
+  await page.evaluate(() => { const a = window.__asm, S = a.S; S.stand.type = 'shape'; a.refresh(); });
+  await click('b-stl-a');
+  f = await waitFiles(/^receptor_.*_halfA_holes.*\.stl$/, 1);
+  const halfPlain = analyse(readSTL(path.join(dl, f[0])));
+  await page.evaluate(() => { const a = window.__asm, S = a.S; S.stand.type = 'post'; a.refresh(); });
+  await click('b-stl-a');
+  f = await waitFiles(/^receptor_.*_halfA_holes_post.*\.stl$/, 1);
+  const halfPost = analyse(readSTL(path.join(dl, f[0])));
+  check('post: the drilled half stays closed with the bore removed', halfPost.open === 0 && halfPost.vol > 0 && Math.abs(halfPost.vol - halfPlain.vol) < 0.06 * halfPlain.vol, halfPost.open + ' open, half ' + halfPost.vol.toFixed(0) + ' vs ' + halfPlain.vol.toFixed(0) + ' mm3');
+  await click('b-stand');
+  f = await waitFiles(/^post_base_.*\.stl$/, 1);
+  const baseA = analyse(readSTL(path.join(dl, f[0])));
+  check('post: the base is a closed solid on the bed', baseA.open === 0 && near(baseA.z0, 0, 1e-3) && baseA.vol > 0, 'open ' + baseA.open + ' z0 ' + baseA.z0.toFixed(4));
+  check('post: base volume matches the plan', near(baseA.vol, post.vol * 1000, 0.02 * post.vol * 1000), baseA.vol.toFixed(0) + ' vs ' + (post.vol * 1000).toFixed(0) + ' mm3');
+  await click('b-config');
+  f = await waitFiles(/^asm-config\.json$/, 1);
+  const cfgPost = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
+  check('post: settings round-trip through the config', cfgPost.stand && cfgPost.stand.type === 'post' && cfgPost.stand.post && cfgPost.stand.post.dia_mm === 6 && cfgPost.stand.post.depth_mm === 3 && cfgPost.stand.post.base_dia_mm === 44, JSON.stringify(cfgPost.stand));
+
   // ---- loading another model at run time (optional capability) ---------------------------
   if (await page.evaluate(() => typeof window.__asm.loadBundle === 'function')) {
     await page.evaluate(async () => { await window.__asm.loadBundle(document.getElementById('asm-data').textContent); });
