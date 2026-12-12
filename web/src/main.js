@@ -7,6 +7,7 @@ import { solveFit } from './core/fit.js';
 import { addMagnet, addPlanePair } from './core/magnets.js';
 import { march, visibleRec } from './core/picking.js';
 import { buildHalf } from './core/clip.js';
+import { standPlan } from './core/stand.js';
 import { halfFragments } from './core/fragments.js';
 import { initScene, resize, startRenderLoop, renderIfNeeded } from './scene/renderer.js';
 import { buildBed } from './scene/bed.js';
@@ -31,7 +32,7 @@ hooks.sessionReset = markImportsDirty;
 const api = {
   S, stats, REC,
   splitN, splitD, refresh, addPlanePair, addMagnet, setPick, solveFit, selectLigand,
-  march, visibleRec, buildHalf, halfFragments, V3, loadBundle,
+  march, visibleRec, buildHalf, halfFragments, standPlan, V3, loadBundle,
 };
 Object.defineProperties(api, {
   LIG: { get: () => LIGS[0], enumerable: true },          // the first ligand; LIGS holds all of them

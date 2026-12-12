@@ -5,6 +5,7 @@ import { updateFit } from '../core/fit.js';
 import { splitN, splitD, volumeFraction } from '../core/split.js';
 import { checkMagnets } from '../core/magnets.js';
 import { applySplit, syncMaterials } from '../scene/parts.js';
+import { updateStandPreview } from '../scene/stand.js';
 import { syncUI, syncReadouts, syncPrint, renderMagnets } from './panels.js';
 import { renderImports } from './imports.js';
 import { syncFragments } from './fragments.js';
@@ -21,10 +22,11 @@ export function selectLigand(k) {
 }
 
 export function refresh() {
-  if (!META) { renderImports(); requestRender(); return; }
+  if (!META) { updateStandPreview(); renderImports(); requestRender(); return; }
   updateFit();
   syncMaterials();
   applySplit();
+  updateStandPreview();
   stats.fracA = S.split.on ? volumeFraction(splitN(), splitD()) : 0.5;
   checkMagnets();
   syncUI();

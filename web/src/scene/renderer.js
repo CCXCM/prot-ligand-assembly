@@ -52,6 +52,7 @@ export function renderNow() { render(); }
 export function startRenderLoop(fn) { renderer.setAnimationLoop(fn); }
 
 export function viewDir(dir, dist) {
+  camera.up.set(0, 0, 1);
   camera.position.copy(controls.target).addScaledVector(dir.clone().normalize(), dist);
   camera.lookAt(controls.target);
   controls.update();

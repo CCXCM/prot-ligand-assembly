@@ -5,6 +5,7 @@ import { num, sgn, V3 } from '../core/util.js';
 import { META, REC, LIGS } from '../core/ctx.js';
 import { splitN, splitD } from '../core/split.js';
 import { hostLigand, magnetWorld } from '../core/magnets.js';
+import { standPlan } from '../core/stand.js';
 import { refreshBed } from '../scene/bed.js';
 
 const NO_FIT = { scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] } };
@@ -65,14 +66,6 @@ function renderExportButtons() {
     (LIGS.length > 1 ? '<button data-k="all">全部配体 STL</button>' : '');
 }
 
-function fmtRmsd(x) {
-  if (typeof x !== 'number' || !isFinite(x)) return '—';
-  if (x === 0) return '0';
-  if (x >= 0.001) return num(x, 3);
-  const sup = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
-  const parts = x.toExponential(0).split('e');
-  return parts[0] + '×10' + parts[1].split('').map((c) => sup[c] || c).join('');
-}
 
 export function syncUI() {
   const st = selFit();
@@ -95,10 +88,33 @@ export function syncUI() {
   setRange('r-mh', S.magH, num(S.magH, 1));
   setRange('r-hd', S.holeDepth, num(S.holeDepth, 1));
   setRange('r-hg', S.holeGap, num(S.holeGap, 2));
+  const stand = S.stand;
+  setRange('r-s-az', stand.az, num(stand.az, 0));
+  setRange('r-s-el', stand.el, num(stand.el, 0));
+  setRange('r-s-lift', stand.lift, num(stand.lift, 1));
+  setRange('r-s-baseh', stand.baseH, num(stand.baseH, 1));
+  setRange('r-s-baser', stand.baseR, num(stand.baseR, 0));
+  setRange('r-s-stemd', stand.stemD, num(stand.stemD, 1));
+  setRange('r-s-sr', stand.supportR, num(stand.supportR, 0));
+  setRange('r-s-st', stand.supportT, num(stand.supportT, 1));
+  const platPlan = S.stand.on ? standPlan() : null;
+  if (platPlan) {
+    const el = $('#r-s-plat');
+    el.min = platPlan.platMin.toFixed(2);
+    el.max = platPlan.platMax.toFixed(2);
+    el.value = platPlan.platform;
+    $('#o-s-plat').textContent = num(platPlan.platform, 1);
+  }
+  setRange('r-s-smooth', stand.smooth, num(stand.smooth, 1));
+  setRange('r-s-ou', stand.offU, num(stand.offU, 1));
+  setRange('r-s-ov', stand.offV, num(stand.offV, 1));
+  setRange('r-s-clr', stand.clearance, num(stand.clearance, 2));
+  $('#s-s-axis').value = stand.axis;
   const checks = [['c-rec', S.showRec], ['c-cav', S.showCav], ['c-mag', S.showMag],
     ['c-color', S.showColor], ['c-bed', S.showBed], ['c-axes', S.showAxes], ['c-wire', S.wire],
     ['c-split', S.split.on], ['c-showa', S.split.showA], ['c-showb', S.split.showB], ['c-holes', S.holes], ['c-facedown', S.faceDown]];
   for (const [id, v] of checks) $('#' + id).checked = v;
+  $('#c-stand').checked = stand.on;
 
   renderLigandRows(); renderChips(); renderExportButtons();
   const rd = REC.hi.clone().sub(REC.lo).toArray().map((x) => x * S.scale);
@@ -116,17 +132,10 @@ export function syncUI() {
     '清单里的“侧壁 / 底壁”按孔的尺寸计算。表面磁铁的孔暂不导出。';
   $('#b-stl-a').disabled = $('#b-stl-b').disabled = !S.split.on;
 
-  // headings and hints of the fit tab follow the selected ligand
-  const label = ligandLabel(S.sel), m = LIGS[S.sel] ? LIGS[S.sel].meta : null, al = (m && m.alignment) || {};
+  // fit tab headings follow the selected ligand
+  const label = ligandLabel(S.sel);
   $('#h-fit-title').textContent = '配合调整 · ' + label;
   $('#h-pose-title').textContent = '配体位姿 · ' + label;
-  $('#h-pose').innerHTML = al.found
-    ? '默认位姿取自受体文件里自带的配体拷贝（晶体结构中的位置），与配体文件的对齐残差约 <b>' + fmtRmsd(al.rmsd) + ' Å</b>。滑块在此基础上做刚体平移 / 旋转（绕配体中心）；接触、埋藏比例和上面的间隙会实时更新，方便比较不同位姿。'
-    : '受体文件里没有找到这个配体的拷贝，配体按文件坐标显示；滑块可以让它做刚体平移 / 旋转（绕配体中心），接触、埋藏比例和上面的间隙会实时更新，方便比较不同位姿。';
-  const mc = m && m.fit ? m.fit.ligand_min_clearance : null;
-  $('#h-fit').innerHTML = typeof mc !== 'number' ? '' : mc < 0
-    ? '原始表面在口袋接触处互相嵌入，最多 <b>' + num(-mc, 2) + ' Å</b>。打印前必须留出间隙，否则配体放不进去或会蹭掉受体表面。'
-    : '原始表面与口袋没有互相嵌入（最小间隙 <b>' + num(mc, 2) + ' Å</b>）。';
 }
 
 export function syncReadouts() {
@@ -156,7 +165,6 @@ export function syncReadouts() {
   const bad = S.magnets.filter((m) => m.st === 'bad').length, warn = S.magnets.filter((m) => m.st === 'warn').length;
   const sMag = !S.magnets.length ? 'idle' : bad ? 'bad' : warn ? 'warn' : 'ok';
   verdict('v-mag', sMag, !S.magnets.length ? '未放置' : bad ? bad + ' 个不合格' : warn ? warn + ' 个偏薄' : S.magnets.length + ' 个达标');
-  $('#mag-rule').innerHTML = '壁厚规则：侧壁、底壁不小于 <b>3 × 喷嘴</b>（当前 ' + num(3 * S.nozzle, 1) + ' mm）；小于 1 × 喷嘴会直接漏出。';
 
   const rd = REC.hi.clone().sub(REC.lo).toArray().map((x) => x * S.scale);
   setText('st-scale', '1 Å = ' + num(S.scale, 2) + ' mm');
@@ -181,6 +189,13 @@ export function syncPrint() {
     add('受体（整体）', REC.hi.clone().sub(REC.lo).toArray(), REC.volume);
   }
   for (let i = 0; i < LIGS.length; i++) add(ligandLabel(i), ligandDims(i), LIGS[i].volume * Math.pow(S.ligands[i].scale, 3));
+  if (S.stand.on) {
+    const p = standPlan();
+    if (p) {
+      const d = [p.size, p.size, p.topMax], bs = S.bed.slice().sort((x, y) => y - x), ds = d.slice().sort((x, y) => y - x);
+      rows.push({ name: '展示支架', d, vol: p.volume / 1000, ok: ds[0] <= bs[0] && ds[1] <= bs[1] && ds[2] <= bs[2] });
+    }
+  }
   for (const im of S.imports) {
     if (!im.visible) continue;
     const d = im.dims.map((x) => x * im.k * k);
@@ -190,7 +205,6 @@ export function syncPrint() {
   $('#dims-body').innerHTML = rows.map((r) =>
     '<tr><td>' + esc(r.name) + '</td><td class="n">' + dim3(r.d) + '</td><td class="n">' + num(r.vol, r.vol < 10 ? 2 : 1) + ' cm³</td><td class="' + (r.ok ? 'ok' : 'bad') + '">' + (r.ok ? '✓' : '✗') + '</td></tr>').join('') +
     '<tr class="total"><td>合计</td><td class="n"></td><td class="n">' + num(total, 1) + ' cm³</td><td></td></tr>';
-  $('#print-note').innerHTML = '按 15% 填充、3 层壁粗估，全部零件约需 <b>' + num(total * 0.45 * 1.24, 0) + ' g</b> PLA（1.24 g/cm³），仅供参考。零件可在切片软件里任意旋转摆放，这里只判断三边尺寸是否放得下。';
 }
 
 export function renderMagnets() {

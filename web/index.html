@@ -48,7 +48,6 @@
       <div id="blob-import">
         <div class="btnrow" style="margin-top:0"><button id="b-blob">导入模型数据 (.blob)</button></div>
         <input type="file" id="f-blob" accept=".blob" hidden>
-        <p class="hint">当前模型来自构建时嵌入的数据。也可以导入 asmfit 生成的 <b>.blob</b> 文件，或把 .blob 文件直接拖进页面。</p>
       </div>
       <div id="server-import-block" hidden>
         <p class="server-head">导入受体 / 配体模型</p>
@@ -97,7 +96,6 @@
       <div class="btnrow" style="margin-top:0"><button id="b-import">导入 STL / 3MF / OBJ</button></div>
       <input type="file" id="f-import" accept=".stl,.3mf,.obj" multiple hidden>
       <div id="import-list" class="mag-list" style="margin-top:9px"></div>
-      <p class="hint">导入你在切片软件或 CAD 里拆好的零件，检查它们与配体、磁铁的相对位置。也可以直接把文件拖进画面。</p>
     </div>
   </aside>
 
@@ -140,7 +138,6 @@
           <button id="b-auto-lig" title="只把配体表面内缩到刚好达到目标间隙">只缩配体</button>
           <button id="b-fit-reset">复位</button>
         </div>
-        <p class="hint" id="h-fit">原始表面在口袋接触处互相嵌入，最多 <b>0.68 Å</b>。打印前必须留出间隙，否则配体放不进去或会蹭掉受体表面。</p>
       </div>
       <div class="group">
         <h3 id="h-pose-title">配体位姿</h3>
@@ -156,7 +153,6 @@
           <div><dt>埋藏 &lt; 2 Å</dt><dd id="m-buried">—</dd></div>
           <div><dt>中心偏移</dt><dd id="m-shift">—</dd></div>
         </dl>
-        <p class="hint" id="h-pose">默认位姿取自受体文件里自带的配体拷贝（晶体结构中的位置）。滑块在此基础上做刚体平移 / 旋转（绕配体中心）；接触、埋藏比例和上面的间隙会实时更新，方便比较不同位姿。</p>
       </div>
       <div class="group">
         <h3>结果</h3>
@@ -189,7 +185,6 @@
           <button data-p="z">Z</button>
           <button data-p="flip">反转</button>
         </div>
-        <p class="hint">配体深埋口袋，必须把受体拆开才放得进去。切面最好穿过配体中部，并朝向口袋开口。</p>
       </div>
       <div class="group">
         <h3>拆分预览</h3>
@@ -202,7 +197,6 @@
         <dl class="readout" style="margin-top:11px;grid-template-columns:max-content">
           <div><dt>A 半体积</dt><dd id="m-fraca">—</dd></div>
         </dl>
-        <p class="hint">把 B 半沿法向移开，查看切面和磁铁位点。</p>
         <p class="hint" id="h-frag"></p>
       </div>
     </section>
@@ -220,7 +214,6 @@
           <button data-d="3" data-h="1">3×1</button><button data-d="4" data-h="2">4×2</button><button data-d="5" data-h="2">5×2</button>
           <button data-d="6" data-h="3">6×3</button><button data-d="8" data-h="3">8×3</button><button data-d="10" data-h="2">10×2</button>
         </div>
-        <p class="hint" id="pick-hint">“在切面上点选”会在 A、B 两半各放一颗相对的磁铁；“在表面点选”会在点到的受体或配体表面嵌入一颗磁铁。</p>
       </div>
       <div class="group">
         <h3>磁铁孔</h3>
@@ -232,7 +225,6 @@
       <div class="group">
         <h3>清单 <span class="count" id="mag-count">0</span></h3>
         <div id="mag-list" class="mag-list"></div>
-        <p class="hint" id="mag-rule"></p>
       </div>
     </section>
 
@@ -245,22 +237,27 @@
         <div class="row" id="custom-bed" hidden><label>自定义</label><input type="number" id="n-bx" min="50" max="500" step="1" aria-label="床宽 X"><input type="number" id="n-by" min="50" max="500" step="1" aria-label="床深 Y"><input type="number" id="n-bz" min="50" max="500" step="1" aria-label="高度 Z"></div>
       </div>
       <div class="group">
-        <h3>立柱与底座</h3>
-        <div class="row"><label class="check"><input type="checkbox" id="c-post">启用可拆卸立柱 + 底板（一体双柱）</label></div>
-        <div class="row"><label for="r-pdia">立柱直径</label><input type="range" id="r-pdia" min="2" max="14" step="0.5"><output id="o-pdia"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-pdep">插入深度</label><input type="range" id="r-pdep" min="0.5" max="12" step="0.1"><output id="o-pdep"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-pgap">配合间隙</label><input type="range" id="r-pgap" min="0" max="0.5" step="0.01"><output id="o-pgap"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-bdia">底座直径</label><input type="range" id="r-bdia" min="15" max="120" step="1"><output id="o-bdia"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-bthk">底座厚度</label><input type="range" id="r-bthk" min="1" max="8" step="0.5"><output id="o-bthk"></output><span class="unit">mm</span></div>
-        <div class="btnrow"><button id="b-post">立柱 + 底座（一体双柱）</button></div>
-        <div class="btnrow"><button id="b-pick-post-a" class="toggle">拾取 A 柱位置</button><button id="b-pick-post-b" class="toggle">拾取 B 柱位置</button></div>
-        <div class="btnrow"><button id="b-post-auto">立柱位置恢复自动</button></div>
-        <p class="hint" id="post-hint"></p>
+        <h3>展示支架（形状匹配）</h3>
+        <div class="row"><label class="check"><input type="checkbox" id="c-stand">启用展示支架（独立部件）</label></div>
+        <div class="row"><label for="r-s-az">底面方位</label><input type="range" id="r-s-az" min="0" max="360" step="1"><output id="o-s-az"></output><span class="unit">°</span></div>
+        <div class="row"><label for="r-s-el">底面仰角</label><input type="range" id="r-s-el" min="-90" max="90" step="1"><output id="o-s-el"></output><span class="unit">°</span></div>
+        <div class="row"><label for="r-s-lift">底面位置</label><input type="range" id="r-s-lift" min="5" max="60" step="0.5"><output id="o-s-lift"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="s-s-axis">支架中心</label><select id="s-s-axis"><option value="com">重心</option><option value="mid">投影中心</option><option value="low">最低点</option></select></div>
+        <div class="row"><label for="r-s-ou">中心偏移 X</label><input type="range" id="r-s-ou" min="-40" max="40" step="0.5"><output id="o-s-ou"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-ov">中心偏移 Y</label><input type="range" id="r-s-ov" min="-40" max="40" step="0.5"><output id="o-s-ov"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-baseh">底座高度</label><input type="range" id="r-s-baseh" min="1" max="12" step="0.5"><output id="o-s-baseh"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-baser">底座半径</label><input type="range" id="r-s-baser" min="8" max="120" step="1"><output id="o-s-baser"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-stemd">支架直径</label><input type="range" id="r-s-stemd" min="2" max="40" step="1"><output id="o-s-stemd"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-sr">支撑面半径</label><input type="range" id="r-s-sr" min="5" max="100" step="1"><output id="o-s-sr"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-st">支撑面厚度</label><input type="range" id="r-s-st" min="1" max="10" step="0.5"><output id="o-s-st"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-plat">支撑面高度</label><input type="range" id="r-s-plat" min="0" max="100" step="0.1"><output id="o-s-plat"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-smooth">贴合平滑</label><input type="range" id="r-s-smooth" min="0" max="8" step="0.5"><output id="o-s-smooth"></output><span class="unit">mm</span></div>
+        <div class="row"><label for="r-s-clr">配合间隙</label><input type="range" id="r-s-clr" min="0" max="1" step="0.05"><output id="o-s-clr"></output><span class="unit">mm</span></div>
+        <div class="btnrow"><button id="b-stand">导出支架 STL</button><button id="b-stand-view">底面视图</button></div>
       </div>
       <div class="group">
         <h3>各部件尺寸</h3>
         <table class="dims"><thead><tr><th>部件</th><th>X × Y × Z (mm)</th><th>体积</th><th>适配</th></tr></thead><tbody id="dims-body"></tbody></table>
-        <p class="hint" id="print-note"></p>
       </div>
       <div class="group">
         <h3>导出</h3>
@@ -268,7 +265,6 @@
         <div class="btnrow" id="lig-export"></div>
         <div class="btnrow"><button id="b-stl-a">A 半 STL</button><button id="b-stl-b">B 半 STL</button></div>
         <div class="row" style="margin-top:8px"><label class="check"><input type="checkbox" id="c-facedown" checked>切面朝下导出（切面贴床、水平居中）</label></div>
-        <p class="hint">导出的是当前配合调整后的网格，单位 mm，可直接拖进切片软件；受体和配体在同一坐标系。A / B 半按“拆分”页的切面切开并封好切面（需先启用拆分），切面上的磁铁孔按“磁铁”页的孔深和间隙挖好。不勾选“切面朝下”时两半与整体在同一坐标系。启用“立柱与底座”后，底板与两个半体按模型自身坐标导出（Z 向上，底板底面落在 z=0 的床面上，两个立柱分别对应 A / B 半），此选项自动失效。</p>
       </div>
     </section>
   </aside>

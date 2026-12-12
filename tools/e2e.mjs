@@ -244,6 +244,25 @@ try {
   const ui2 = await page.evaluate(() => ({ hd: document.getElementById('r-hd').value, holes: document.getElementById('c-holes').checked }));
   check('importing the config restores pose, fit and pockets', s6.pose[0] === 0 && s6.holes && near(s6.pocket, s4.pocket, 1e-9) && s6.magnets === 2 && ui2.hd === '2' && ui2.holes, JSON.stringify(s6.pose) + ' pocket ' + s6.pocket.toFixed(4));
 
+  // ---- shape-matched display stand (a separate printed part) -----------------------------
+  await page.evaluate(() => { const S = window.__asm.S; S.stand.on = true; window.__asm.refresh(); });
+  const st = await page.evaluate(() => {
+    const p = window.__asm.standPlan();
+    return p ? { lift: p.effLift, stem: p.stemLen, top: p.topMax, size: p.size, vol: p.volume, axis: p.axis, platform: p.platform, pit: p.pit, low: p.lowInside } : null;
+  });
+  check('stand: the film plan is built', !!st && st.lift > 0 && st.stem >= 1 && st.top >= st.lift - 0.01 && st.size > 0 && st.vol > 0, JSON.stringify(st));
+  await click('b-stand');
+  f = await waitFiles(/^stand_fit_.*\.stl$/, 1);
+  const standA = analyse(readSTL(path.join(dl, f[0])));
+  check('stand: closed solid with the bed at z=0', standA.open === 0 && near(standA.z0, 0, 1e-3) && standA.vol > 0, 'open ' + standA.open + ' z0 ' + standA.z0.toFixed(4));
+  check('stand: exported volume matches the plan', near(standA.vol, st.vol, 0.01 * st.vol), standA.vol.toFixed(0) + ' vs ' + st.vol.toFixed(0) + ' mm3');
+  check('stand: the flat bed faces down', standA.inward < 1, standA.inward.toFixed(3));
+  fs.rmSync(path.join(dl, 'asm-config.json'), { force: true });
+  await click('b-config');
+  f = await waitFiles(/^asm-config\.json$/, 1);
+  const cfgStand = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
+  check('stand: settings round-trip through the config', cfgStand.stand && cfgStand.stand.enabled === true && cfgStand.stand.support_radius_mm === 30 && cfgStand.stand.stem_diameter_mm === 14 && cfgStand.stand.axis === 'com' && cfgStand.stand.platform_frac === 0.5, JSON.stringify(cfgStand.stand));
+
   // ---- loading another model at run time (optional capability) ---------------------------
   if (await page.evaluate(() => typeof window.__asm.loadBundle === 'function')) {
     await page.evaluate(async () => { await window.__asm.loadBundle(document.getElementById('asm-data').textContent); });
