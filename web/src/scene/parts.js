@@ -16,7 +16,7 @@ export function hatchTexture() {
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, 64, 64);
   g.strokeStyle = '#b9b2a4'; g.lineWidth = 7;
   g.beginPath(); g.moveTo(-8, 72); g.lineTo(72, -8); g.stroke();
-  g.beginPath(); g.moveTo(-72, 72); g.lineTo(72, -8); g.stroke();
+  g.beginPath(); g.moveTo(-72, 72); g.lineTo(72, -72); g.stroke();
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
