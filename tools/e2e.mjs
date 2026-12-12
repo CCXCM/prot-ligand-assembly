@@ -56,7 +56,7 @@ const snap = (pg = page) => pg.evaluate(() => {
   for (let i = 0; i < n; i++) r2 += (p[3 * i] - cx) ** 2 + (p[3 * i + 1] - cy) ** 2 + (p[3 * i + 2] - cz) ** 2;
   return {
     pose: st.pose.t.concat(st.pose.r), centroid: [cx, cy, cz], rms: Math.sqrt(r2 / n),
-    minClear: a.stats.minClear, contact: a.stats.contact, buried: a.stats.buried, path: a.stats.path,
+    minClear: a.stats.minClear, contact: a.stats.contact, buried: a.stats.buried,
     pocket: S.pocketOffset, ligOff: st.offset, splitOn: S.split.on, holes: S.holes, faceDown: S.faceDown,
     holeDepth: S.holeDepth, holeGap: S.holeGap, magnets: S.magnets.length,
     names: [a.META.receptor.name, L.meta.name], nVerts: [a.REC.n, L.n], nLig: a.LIGS.length,
@@ -130,6 +130,8 @@ try {
   check('raw fit: contact / buried fractions', near(s0.contact, 0.621, 0.01) && near(s0.buried, 0.878, 0.01), s0.contact.toFixed(3) + ' / ' + s0.buried.toFixed(3));
   check('ligand sits at the crystallographic position', near(s0.centroid[0], 3.042, 0.01) && near(s0.centroid[1], 2.219, 0.01) && near(s0.centroid[2], 18.928, 0.01), s0.centroid.map((v) => v.toFixed(3)).join(', '));
   check('A/B export buttons are disabled while the split is off', await page.evaluate(() => document.getElementById('b-stl-a').disabled && document.getElementById('b-stl-b').disabled));
+  const gone = await page.evaluate(() => ['v-path', 'st-path-cell', 'm-path', 'm-bound', 'b-play', 'r-trav', 'h-lig', 'c-skel', 'r-stick', 'f-licorice'].filter((id) => document.getElementById(id)).concat(document.querySelector('#split-presets [data-p="auto"]') ? ['auto preset'] : []));
+  check('insertion path check, playback and stick model are gone', gone.length === 0, gone.join(', '));
 
   // ---- manual pose ----------------------------------------------------------------------
   await setRange('r-px', 1);
@@ -176,7 +178,7 @@ try {
   if (!(await snap()).splitOn) await click('c-split');
   const s4 = await snap();
   check('auto split: both halves share the load', s4.splitOn && near(s4.pocket, 0.4449, 0.01) && near(s4.ligOff, 0.4449, 0.01), 'pocket ' + s4.pocket.toFixed(4) + ' ligand ' + s4.ligOff.toFixed(4));
-  check('auto split: clearance target reached and insertion path clear', near(s4.minClear, 0.2, 0.02) && s4.path !== null && s4.path > 0, 'clear ' + s4.minClear.toFixed(3) + ' path ' + (s4.path === null ? 'n/a' : s4.path.toFixed(3)));
+  check('auto split: clearance target reached', near(s4.minClear, 0.2, 0.02), 'clear ' + s4.minClear.toFixed(3));
 
   // ---- magnets and pockets --------------------------------------------------------------
   const pt = await page.evaluate(() => {
@@ -299,18 +301,10 @@ try {
     await setRange('r-px', 0, p2);
     await p2.evaluate(() => window.__asm.selectLigand(0));
 
-    // split: every ligand is checked; a plane through the second ligand's centre is reported as cutting it
+    // split: the volume share is shown and the table lists every ligand with its fit state
     await clickSel('#split-presets [data-p="0"]', p2);
-    const sp = await p2.evaluate(() => ({ on: window.__asm.S.split.on, lig: window.__asm.stats.lig.map((o) => ({ insertable: o.insertable, cut: o.cut, side: o.side, path: o.path })), hint: document.getElementById('h-lig').textContent, verdict: document.querySelector('#v-path .v').textContent }));
-    // the plane passes through the selected ligand by construction; that is not reported, and here it does not touch the other one
-    check('split: both ligands insertable, nothing to report', sp.on && sp.lig.every((o) => o.insertable) && sp.lig[0].cut && !sp.lig[1].cut && sp.lig[0].side === 'A' && sp.hint === '' && sp.verdict === '间隙不足', JSON.stringify(sp.lig.map((o) => [o.insertable, o.cut, o.side])));
-    const through = await p2.evaluate(() => {
-      const a = window.__asm, n = a.splitN(), c0 = a.LIGS[0].c, c1 = a.LIGS[1].c;
-      a.S.split.off = ((c1.x - c0.x) * n.x + (c1.y - c0.y) * n.y + (c1.z - c0.z) * n.z) * a.S.scale;
-      a.refresh();
-      return { cut: a.stats.lig[1].cut, hint: document.getElementById('h-lig').textContent };
-    });
-    check('split: a plane through the second ligand is reported', through.cut && through.hint.includes('切面穿过') && through.hint.includes('SPH'), through.hint);
+    const sp = await p2.evaluate(() => ({ on: window.__asm.S.split.on, fraca: document.getElementById('m-fraca').textContent, rows: document.querySelectorAll('#lig-body tr').length, states: Array.from(document.querySelectorAll('#lig-body tr td:last-child')).map((x) => x.textContent), verdicts: document.querySelectorAll('.verdict').length }));
+    check('split: volume share shown and the table lists both ligands with their fit state', sp.on && /%$/.test(sp.fraca) && sp.rows === 2 && sp.states.join() === '有干涉,可装配' && sp.verdicts === 2, sp.fraca + ' ' + sp.states.join('/'));
     await clickSel('#split-presets [data-p="0"]', p2);
 
     // exports

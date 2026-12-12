@@ -20,15 +20,14 @@ const check = (name, ok, detail = '') => { if (!ok) failed++; console.log((ok ? 
 const REC_NAME = 'MockRec', LIG_NAME = 'MockLig';
 const recFile = path.join(tmp, 'receptor.pdb');
 const ligFile = path.join(tmp, 'ligand.sdf');
-const licFile = path.join(tmp, 'ligand.vrml');
+const lig2File = path.join(tmp, 'ligand2.sdf');
 fs.writeFileSync(recFile, 'HEADER mock receptor\nEND\n');
 fs.writeFileSync(ligFile, 'mock ligand\n');
-fs.writeFileSync(licFile, '#VRML V2.0 utf8\n');
+fs.writeFileSync(lig2File, 'mock ligand 2\n');
 
 async function chooseFiles(page) {
   await (await page.$('#f-rec-model')).uploadFile(recFile);
   await (await page.$('#f-lig-model')).uploadFile(ligFile);
-  await (await page.$('#f-licorice')).uploadFile(licFile);
 }
 async function typeNames(page, receptor, ligand) {
   await page.evaluate((r, l) => {
@@ -108,7 +107,7 @@ try {
   }));
   const posted = mock.lastPrepare();
   check('server import: names typed into the form are in the bundle', loaded.receptor === REC_NAME && loaded.ligand === LIG_NAME && loaded.n === 1, loaded.receptor + ' / ' + loaded.ligand);
-  check('server import: the request carries a one-entry ligand list', posted && Array.isArray(posted.ligands) && posted.ligands.length === 1 && posted.ligands[0].name === LIG_NAME && posted.units === 'angstrom', JSON.stringify(posted && posted.ligands));
+  check('server import: the request carries a one-entry ligand list', posted && Array.isArray(posted.ligands) && posted.ligands.length === 1 && posted.ligands[0].name === LIG_NAME && posted.units === 'angstrom' && !('licorice' in posted.ligands[0]), JSON.stringify(posted && posted.ligands));
   check('server import: status line reports the loaded model',
     loaded.status.includes('已载入：' + REC_NAME + ' / ' + LIG_NAME) && loaded.status.includes('个顶点') && loaded.state === 'ok',
     loaded.status.slice(0, 70));
@@ -171,11 +170,11 @@ try {
     const r0 = await rowState();
     await page4.click('#b-add-lig');
     const r1 = await rowState();
-    check('two ligand rows: add button creates a second row with a delete button', r0.rows === 1 && r0.del.join() === 'true' && r1.rows === 2 && r1.del.join() === 'false,false' && r1.labels.join() === '配体 1,配体 2', r1.labels.join(' / '));
+    check('two ligand rows: add button creates a second row with a delete button', r0.rows === 1 && r0.del.join() === 'true' && r1.rows === 2 && r1.del.join() === 'false,false' && r1.labels.join() === '配体 1 模型,配体 2 模型', r1.labels.join(' / '));
     const rows = await page4.$$('#lig-rows .lig-form');
     await (await page4.$('#f-rec-model')).uploadFile(recFile);
     await (await rows[0].$('.f-lig-model')).uploadFile(ligFile);
-    await (await rows[1].$('.f-lig-model')).uploadFile(licFile);
+    await (await rows[1].$('.f-lig-model')).uploadFile(lig2File);
     await rows[0].$eval('.in-lig-name', (el) => { el.value = 'MultiA'; });
     await rows[0].$eval('.in-lig-role', (el) => { el.value = '药物'; });
     await rows[1].$eval('.in-lig-name', (el) => { el.value = 'MultiB'; });

@@ -22,6 +22,6 @@ export function screenshot() {
   g.fillStyle = '#ffb224'; g.font = '600 ' + Math.round(13 * k) + 'px sans-serif';
   g.fillText(META.receptor.name + ' · ' + names.join('、') + ' 装配检具', 14 * k, h + bar / 2);
   g.fillStyle = '#9ba3ae'; g.textAlign = 'right';
-  g.fillText('1 Å = ' + num(S.scale, 2) + ' mm · 最小间隙 ' + sgn(stats.minClear, 2) + ' mm · ' + $('#v-path .v').textContent + ' · 磁铁 ' + S.magnets.length + ' 个', w - 14 * k, h + bar / 2);
+  g.fillText('1 Å = ' + num(S.scale, 2) + ' mm · 最小间隙 ' + sgn(stats.minClear, 2) + ' mm · 磁铁 ' + S.magnets.length + ' 个', w - 14 * k, h + bar / 2);
   c.toBlob((b) => download(b, 'asm-' + slug(META.receptor.name) + '-' + names.map(slug).join('-') + '.png'), 'image/png');
 }

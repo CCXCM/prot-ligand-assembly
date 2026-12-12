@@ -199,34 +199,6 @@ def test_new_vrml_reader_agrees_with_old_parser(tmp_path):
     assert np.array_equal(old_triangles, new_triangles)
 
 
-def test_licorice_matches_old_parser_and_skips_malformed_blocks(tmp_path):
-    good = tmp_path / 'sticks.wrl'
-    good.write_text(
-        'Transform { translation 1 2 3 rotation 0 0 1 1.57 '
-        'children [ Shape { geometry Cylinder { radius 0.2 height 1.5 } } ] }\n'
-        'Transform { translation 4 5 6 '
-        'children [ Shape { geometry Sphere { radius 0.5 } } ] }\n')
-    expected = ml.parse_licorice(good)
-    actual = formats.read_licorice(good)
-    assert len(actual) == len(expected) == 2
-    for got, want in zip(actual, expected):
-        assert got.keys() == want.keys()
-        assert got['type'] == want['type']
-        assert np.allclose(got['c'], want['c'])
-        assert got['r'] == want['r']
-        assert np.allclose(got['color'], want['color'])
-        if 'axis' in want:
-            assert np.allclose(got['axis'], want['axis'])
-            assert got['h'] == want['h']
-
-    tolerant = tmp_path / 'tolerant.wrl'
-    tolerant.write_text(good.read_text() + (
-        'Transform { bogus }\n'
-        'Transform { translation 7 8 9 children [ Shape { geometry Cylinder { height 1 } } ] }\n'))
-    primitives = formats.read_licorice(tolerant)
-    assert len(primitives) == 2
-
-
 def test_sniff_format_by_extension(tmp_path):
     for suffix, expected in (('.wrl', 'wrl'), ('.STL', 'stl'), ('.obj', 'obj'), ('.ply', 'ply')):
         assert formats.sniff_format(tmp_path / ('mesh' + suffix)) == expected

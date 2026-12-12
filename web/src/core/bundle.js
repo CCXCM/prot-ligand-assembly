@@ -35,15 +35,14 @@ function validateMeta(meta) {
   if (!meta.sdf || !meta.sdf.receptor) fail('模型数据不完整：缺少距离场。');
   const names = new Set(meta.sections.map((s) => s && s.name));
   const needed = [rec.pos, rec.idx, meta.sdf.receptor.section];
-  // One or several ligands. Every ligand is a full part: geometry, distance field, stick model, alignment.
-  // A bundle with a single ligand carries them in meta.ligand / meta.sdf.ligand / meta.licorice / meta.alignment.
+  // One or several ligands. Every ligand is a full part: geometry, distance field, alignment. A bundle with a
+  // single ligand carries them in meta.ligand / meta.sdf.ligand / meta.alignment.
   const ligs = Array.isArray(meta.ligands) && meta.ligands.length ? meta.ligands : [meta.ligand];
   ligs.forEach((part, k) => {
     const label = '配体 ' + (k + 1);
     if (!part || !part.pos || !part.idx || !Array.isArray(part.bbox) || part.bbox.length !== 2) fail('模型数据不完整：缺少' + label + '几何。');
     if (!part.sdf && k === 0) part.sdf = meta.sdf.ligand;
     if (!part.sdf || !part.sdf.section) fail('模型数据不完整：缺少' + label + '距离场。');
-    if (!Array.isArray(part.licorice)) part.licorice = k === 0 && Array.isArray(meta.licorice) ? meta.licorice : [];
     if (!part.alignment || typeof part.alignment !== 'object') part.alignment = k === 0 && meta.alignment && typeof meta.alignment === 'object' ? meta.alignment : { found: false };
     if (!part.fit && k === 0) part.fit = meta.fit || null;
     if (typeof part.role !== 'string') part.role = '';

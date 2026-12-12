@@ -1,8 +1,8 @@
 // Recompute everything from S and push it into the scene and the panels.
 import { META, LIG, requestRender, setSelected } from '../core/ctx.js';
-import { S } from '../core/state.js';
+import { S, stats } from '../core/state.js';
 import { updateFit } from '../core/fit.js';
-import { pathCheck } from '../core/split.js';
+import { splitN, splitD, volumeFraction } from '../core/split.js';
 import { checkMagnets } from '../core/magnets.js';
 import { applySplit, syncMaterials } from '../scene/parts.js';
 import { syncUI, syncReadouts, syncPrint, renderMagnets } from './panels.js';
@@ -25,7 +25,7 @@ export function refresh() {
   updateFit();
   syncMaterials();
   applySplit();
-  pathCheck();
+  stats.fracA = S.split.on ? volumeFraction(splitN(), splitD()) : 0.5;
   checkMagnets();
   syncUI();
   syncReadouts();

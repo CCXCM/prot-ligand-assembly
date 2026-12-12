@@ -2,8 +2,8 @@
 
 Standard-library HTTP server (http.server) used by `python -m asmfit serve`.
 It serves the built single-file viewer with window.__ASM_SERVER__ injected,
-accepts receptor / ligand / licorice uploads, runs asmfit.prepare.prepare and
-returns the resulting ASM1 bundle.
+accepts receptor / ligand uploads, runs asmfit.prepare.prepare and returns the
+resulting ASM1 bundle.  Legacy licorice fields are accepted and ignored.
 
 Uploads are capped at 256 MB, stored under a private temporary directory and
 removed when the server exits (explicitly and via atexit).
@@ -373,16 +373,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if not isinstance(role, str):
                     fail(f'ligand {index + 1} role must be a string or null')
                     return
-                licorice_id = spec.get('licorice')
-                if licorice_id == '':
-                    licorice_id = None
-                if licorice_id is not None and (
-                        not isinstance(licorice_id, str)
-                        or not ID_PATTERN.fullmatch(licorice_id)):
-                    fail(f'invalid licorice upload id for ligand {index + 1}')
-                    return
-                requests.append({'id': ligand_file, 'name': name, 'role': role,
-                                 'licorice': licorice_id})
+                # Older pages may still send a licorice upload id here; ignore it.
+                requests.append({'id': ligand_file, 'name': name, 'role': role})
         else:
             ligand_id = payload.get('ligand')
             if not isinstance(ligand_id, str) or not ID_PATTERN.fullmatch(ligand_id):
@@ -394,31 +386,18 @@ class _Handler(BaseHTTPRequestHandler):
             if name is not None and not isinstance(name, str):
                 fail('ligand_name must be a string or null')
                 return
-            licorice_id = payload.get('licorice')
-            if licorice_id == '':
-                licorice_id = None
-            if licorice_id is not None and (
-                    not isinstance(licorice_id, str) or not ID_PATTERN.fullmatch(licorice_id)):
-                fail('invalid licorice upload id')
-                return
-            requests.append({'id': ligand_id, 'name': name, 'role': '',
-                             'licorice': licorice_id})
+            # Older pages may still send a licorice upload id; ignore it.
+            requests.append({'id': ligand_id, 'name': name, 'role': ''})
 
         with state.lock:
             receptor = state.uploads.get(receptor_id)
-            records = [(state.uploads.get(request['id']),
-                        state.uploads.get(request['licorice']) if request['licorice'] else None)
-                       for request in requests]
+            records = [state.uploads.get(request['id']) for request in requests]
         if receptor is None:
             fail(f'unknown receptor upload id {receptor_id}')
             return
-        for index, (request, (record, licorice)) in enumerate(zip(requests, records)):
+        for index, (request, record) in enumerate(zip(requests, records)):
             if record is None:
                 fail(f'unknown upload id {request["id"]} for ligand {index + 1}')
-                return
-            if request['licorice'] and licorice is None:
-                fail(f'unknown licorice upload id {request["licorice"]} '
-                     f'for ligand {index + 1}')
                 return
 
         receptor_name = payload.get('receptor_name')
@@ -433,15 +412,13 @@ class _Handler(BaseHTTPRequestHandler):
         ligand_names = []
         ligand_roles = []
         ligand_paths = []
-        licorice_paths = []
-        for request, (record, licorice) in zip(requests, records):
+        for request, record in zip(requests, records):
             name = request['name']
             if name is None:
                 name = _default_part_name(record)
             ligand_names.append(name)
             ligand_roles.append(request['role'])
             ligand_paths.append(record['path'])
-            licorice_paths.append(licorice['path'] if licorice is not None else None)
 
         units = payload.get('units')
         if units is None:
@@ -456,7 +433,6 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             blob = prepare(
                 receptor['path'], ligand_paths,
-                licorice=licorice_paths,
                 receptor_name=receptor_name,
                 ligand_names=ligand_names, ligand_roles=ligand_roles,
                 units=units, h=h, clearance=clearance)

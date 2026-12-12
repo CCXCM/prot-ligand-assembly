@@ -126,19 +126,18 @@ def render_report(meta: dict) -> str:
     lines.append('')
     if multiple:
         lines.append('| # | 法向 (x, y, z) | 平面位置 d (Å) | 配体 1 最差间隙 (Å) | A 半体积占比 | '
-                     '配体 1 可装入 | 切开的配体 | 无法装入的配体 | 全部配体最差间隙 (Å) |')
-        lines.append('|---:|---|---:|---:|---:|:---:|---|---|---:|')
+                     '切开的配体 | 沿法向受阻挡的配体 | 全部配体最差间隙 (Å) |')
+        lines.append('|---:|---|---:|---:|---:|---|---|---:|')
     else:
-        lines.append('| # | 法向 (x, y, z) | 平面位置 d (Å) | 抽出过程最差间隙 (Å) | A 半体积占比 | 可装入 |')
-        lines.append('|---:|---|---:|---:|---:|:---:|')
+        lines.append('| # | 法向 (x, y, z) | 平面位置 d (Å) | 抽出过程最差间隙 (Å) | A 半体积占比 |')
+        lines.append('|---:|---|---:|---:|---:|')
     for number, preset in enumerate(picks, 1):
         base_row = (f"| {number} | ({_fmt(preset['n'], 3)}) | {preset['d']:.2f} | "
-                    f"{preset['worst']:.2f} | {preset['fracA']:.2f} | "
-                    f"{'是' if preset['feasible'] else '否'}")
+                    f"{preset['worst']:.2f} | {preset['fracA']:.2f} |")
         if multiple:
             def names(indices):
                 return ', '.join(str(index + 1) for index in indices) or '—'
-            base_row += (f" | {names(preset.get('cut', []))} | "
+            base_row += (f" {names(preset.get('cut', []))} | "
                          f"{names(preset.get('blocked', []))} | "
                          f"{preset.get('worst_all', preset['worst']):.2f} |")
         else:
@@ -146,9 +145,13 @@ def render_report(meta: dict) -> str:
         lines.append(base_row)
     lines.append('')
     if multiple:
-        lines.append('“可装入”按配体 1 判断；切开的配体仍可通过两半合拢装回；'
-                     '“无法装入的配体”表示沿该方向抽出时会比静止姿态产生更多干涉。')
+        lines.append('这些方向优先按两半体积平衡排序，其次按配体 1 沿法向从 A 半抽出时的自由程度'
+                     '（raw surfaces 上的最差间隙）和其他配体是否沿各自法向受阻挡排序；'
+                     '这只是排序启发式，不表示配体一定能装入。')
+        lines.append('“切开的配体”指有顶点落在平面两侧的配体；“沿法向受阻挡的配体”只表示'
+                     '沿该方向抽出时会比静止姿态产生更多干涉，不代表最终不能装入。')
     else:
-        lines.append('“可装入”表示沿该方向把配体从 A 半抽出时，不会比原始姿态产生更多干涉。')
+        lines.append('这些方向优先按两半体积平衡排序，其次按配体 1 沿法向从 A 半抽出时的自由程度'
+                     '（raw surfaces 上的最差间隙）排序；这只是排序启发式，不表示配体一定能装入。')
     lines.append('')
     return '\n'.join(lines)

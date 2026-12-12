@@ -8,7 +8,6 @@ and section names so older viewers keep working.
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from pathlib import Path
@@ -75,15 +74,21 @@ def _path_worst(P, n, d, sample, h_step=0.5, max_travel=40.0):
     return worst
 
 
+def _split_direction(normal, plane, centroid):
+    """The half containing the centroid and that half's outward normal."""
+    side_a = bool(float(centroid @ normal) <= plane)
+    direction = normal if side_a else -normal
+    half_plane = plane if side_a else -plane
+    return side_a, direction, half_plane
+
+
 def _split_metrics(normal, plane, vertices, centroid, resting_clearance, sample):
     """Insertability and cut status of one ligand for one split plane.
 
     The ligand belongs to the half containing its centroid and is pulled out
     along that half's outward normal (A: +n, B: -n).
     """
-    side_a = bool(float(centroid @ normal) <= plane)
-    direction = normal if side_a else -normal
-    half_plane = plane if side_a else -plane
+    side_a, direction, half_plane = _split_direction(normal, plane, centroid)
     worst = float(_path_worst(vertices, direction, half_plane, sample).min())
     signed = vertices @ normal - plane
     cut = bool(float(signed.max()) > 0.3 and float(signed.min()) < -0.3)
@@ -95,9 +100,115 @@ def _split_metrics(normal, plane, vertices, centroid, resting_clearance, sample)
     }
 
 
-def _split_score(feasible, worst, fraction, blocked_count):
-    return ((100.0 if feasible else 0.0) + min(worst, 1.0)
-            - 0.6 * abs(fraction - 0.5) - 30.0 * blocked_count)
+def _path_insertable(P, n, d, sample, threshold, h_step=0.5, max_travel=40.0):
+    """Exact insertability test with an early exit once the clearance is too low.
+
+    Returns the same boolean as _path_worst(P, n, d, sample).min() >= threshold,
+    but stops as soon as the running worst drops below the threshold.
+    """
+    t_exit = np.maximum(0.0, d - P @ n)
+    worst = np.full(len(P), np.inf)
+    steps = int(np.ceil(min(t_exit.max(), max_travel) / h_step))
+    for k in range(steps + 1):
+        t = k * h_step
+        mask = t < t_exit
+        if not mask.any():
+            break
+        worst[mask] = np.minimum(worst[mask], sample(P[mask] + t * n))
+        if worst.min() < threshold:
+            return False
+    return bool(worst.min() >= threshold)
+
+
+def _plane_worst(vertices, centroid, normal, plane, sample):
+    """Exact pull-out worst clearance of one ligand for a fixed plane."""
+    _, direction, half_plane = _split_direction(normal, plane, centroid)
+    return float(_path_worst(vertices, direction, half_plane, sample).min())
+
+
+def _split_score(feasible, fraction, blocked_count):
+    """Rank presets by volume balance first; path freedom only breaks ties."""
+    return (-abs(fraction - 0.5)
+            + 0.12 * (1.0 if feasible else 0.0)
+            - 0.04 * blocked_count)
+
+
+def _search_split_presets(ligand_infos, sample, sub_in, directions, fast: bool = True):
+    """Rank split planes and return (presets, candidates).
+
+    The ranking is volume balance first (small |fracA - 0.5|), then ligand 0's
+    insertability and any other blocked ligands.  With fast=True other ligands
+    are only tested for insertability (early exit) while ranking; their exact
+    worst clearance is materialised only for the chosen presets.
+    """
+    centroid0 = ligand_infos[0]['centroid']
+    ligand_count = len(ligand_infos)
+    candidates = []
+    for normal in directions:
+        plane = float(centroid0 @ normal)
+        if fast:
+            first = _split_metrics(normal, plane, ligand_infos[0]['V'], centroid0,
+                                   ligand_infos[0]['fit']['ligand_min_clearance'], sample)
+            cut = []
+            blocked = []
+            for index in range(1, ligand_count):
+                info = ligand_infos[index]
+                _, direction, half_plane = _split_direction(normal, plane, info['centroid'])
+                if not _path_insertable(info['V'], direction, half_plane, sample,
+                                        info['fit']['ligand_min_clearance'] - 0.05):
+                    blocked.append(index)
+                signed = info['V'] @ normal - plane
+                if float(signed.max()) > 0.3 and float(signed.min()) < -0.3:
+                    cut.append(index)
+        else:
+            metrics = [_split_metrics(normal, plane, info['V'], info['centroid'],
+                                      info['fit']['ligand_min_clearance'], sample)
+                       for info in ligand_infos]
+            first = metrics[0]
+            cut = [k for k in range(1, ligand_count) if metrics[k]['cut']]
+            blocked = [k for k in range(1, ligand_count)
+                       if not metrics[k]['insertable']]
+        fraction = float((sub_in @ normal <= plane).mean()) if len(sub_in) else 0.0
+        candidates.append({
+            'score': _split_score(first['insertable'], fraction, len(blocked)),
+            'n': normal,
+            'worst': first['worst'],
+            'fracA': fraction,
+            'feasible': bool(first['insertable']),
+            'cut': cut,
+            'blocked': blocked,
+        })
+    candidates.sort(key=lambda item: -item['score'])
+
+    presets = []
+    for item in candidates:
+        normal = item['n']
+        if all(np.degrees(np.arccos(np.clip(normal @ preset['n'], -1, 1))) > 25
+               for preset in presets):
+            preset = {
+                'n': normal.tolist(),
+                'd': float(centroid0 @ normal),
+                'worst': item['worst'],
+                'fracA': item['fracA'],
+                'feasible': item['feasible'],
+            }
+            if ligand_count > 1:
+                preset['cut'] = item['cut']
+                preset['blocked'] = item['blocked']
+            presets.append(preset)
+        if len(presets) == 4:
+            break
+
+    if ligand_count > 1:
+        for preset in presets:
+            normal = np.asarray(preset['n'])
+            plane = preset['d']
+            worsts = [preset['worst']]
+            for index in range(1, ligand_count):
+                info = ligand_infos[index]
+                worsts.append(_plane_worst(info['V'], info['centroid'], normal, plane, sample))
+            preset['worst_all'] = float(min(worsts))
+    return presets, candidates
 
 
 def _unit_scale(fmt: str, units) -> float:
@@ -424,31 +535,19 @@ def _ligand_fit(Vl, Fl, Vmain, Fmain, centroid, target, source):
     return fit, d_lig
 
 
-def _read_licorice(path, R, t):
-    if path is None:
-        return []
-    primitives = formats.read_licorice(path)
-    for primitive in primitives:
-        primitive['c'] = (R @ primitive['c'] + t).tolist()
-        if 'axis' in primitive:
-            primitive['axis'] = (R @ primitive['axis']).tolist()
-    return primitives
-
-
 def _sdf_meta(lo, h, dims, section):
     return {'origin': lo.tolist(), 'h': float(h), 'dims': dims.tolist(),
             'range': 8.0, 'section': section}
 
 
-def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
+def prepare(receptor, ligands, *, receptor_name=None,
             ligand_names=None, ligand_roles=None, units='auto', h=0.5,
             clearance=0.2, out_dir=None, log=None) -> bytes:
     """Prepare a receptor with one or more ligands and return ASM1 bundle bytes.
 
-    ligands is a path or a list of paths.  licorice, ligand_names and
-    ligand_roles are None, a single value, or a list indexed like the ligands.
-    With out_dir the bundle, STL exports and the JSON / markdown reports are
-    also written there.
+    ligands is a path or a list of paths.  ligand_names and ligand_roles are
+    None, a single value, or a list indexed like the ligands.  With out_dir the
+    bundle, STL exports and the JSON / markdown reports are also written there.
     """
     emit = log if log is not None else (lambda message: None)
     if h is None or not np.isfinite(h) or h <= 0:
@@ -466,11 +565,9 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
         raise ValueError('at least one ligand mesh is required')
     name_entries = _as_list(ligand_names)
     role_entries = _as_list(ligand_roles)
-    licorice_entries = _as_list(licorice)
 
     ligand_names_final: list[str] = []
     ligand_roles_final: list[str] = []
-    licorice_paths: list = []
     for index, path in enumerate(ligand_paths):
         name = _entry(name_entries, index)
         if name is None or name == '':
@@ -482,12 +579,8 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
             role = ''
         elif not isinstance(role, str):
             raise ValueError(f'ligand role {index + 1} must be a string or null')
-        licorice_path = _entry(licorice_entries, index)
-        if licorice_path is not None and not isinstance(licorice_path, (str, os.PathLike)):
-            raise ValueError(f'licorice for ligand {index + 1} must be a path or null')
         ligand_names_final.append(name)
         ligand_roles_final.append(role)
-        licorice_paths.append(licorice_path)
 
     receptor_name = receptor_name or Path(receptor).stem.upper() or 'RECEPTOR'
 
@@ -565,7 +658,6 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
             't': t,
             'alignment': alignment,
             'centroid': V.mean(0),
-            'licorice_path': licorice_paths[index],
         })
 
     # ---- receptor body / cavity / extra components -----------------------------
@@ -599,10 +691,6 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
              f'{ml.mesh_volume(*cavity):.1f} A^3')
     if extra:
         note(f'{len(extra)} additional negative-volume component(s) recorded in extra')
-
-    # ---- licorice primitives, moved with each ligand ---------------------------
-    for info in ligand_infos:
-        info['licorice'] = _read_licorice(info['licorice_path'], info['R'], info['t'])
 
     # ---- exact fit numbers per ligand ------------------------------------------
     target = float(clearance)
@@ -647,47 +735,9 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
         indexing='ij'), -1).reshape(-1, 3)
     inside = D_r[::2, ::2, ::2].reshape(-1) < 0
     sub_in = sub[inside]
-    directions = _fib_sphere(800)
-    centroid0 = ligand_infos[0]['centroid']
     ligand_count = len(ligand_infos)
-    candidates = []
-    for normal in directions:
-        plane = float(centroid0 @ normal)
-        metrics = [_split_metrics(normal, plane, info['V'], info['centroid'],
-                                  info['fit']['ligand_min_clearance'], sample)
-                   for info in ligand_infos]
-        worst = metrics[0]['worst']
-        feasible = metrics[0]['insertable']
-        cut = [k for k in range(1, ligand_count) if metrics[k]['cut']]
-        blocked = [k for k in range(1, ligand_count) if not metrics[k]['insertable']]
-        worst_all = min(item['worst'] for item in metrics)
-        fraction = float((sub_in @ normal <= plane).mean()) if len(sub_in) else 0.0
-        score = _split_score(feasible, worst, fraction, len(blocked))
-        candidates.append({
-            'score': score, 'n': normal, 'worst': worst, 'fracA': fraction,
-            'feasible': bool(feasible), 'cut': cut, 'blocked': blocked,
-            'worst_all': float(worst_all),
-        })
-    candidates.sort(key=lambda item: -item['score'])
-    presets = []
-    for item in candidates:
-        normal = item['n']
-        if all(np.degrees(np.arccos(np.clip(normal @ preset['n'], -1, 1))) > 25
-               for preset in presets):
-            preset = {
-                'n': normal.tolist(),
-                'd': float(centroid0 @ normal),
-                'worst': item['worst'],
-                'fracA': item['fracA'],
-                'feasible': item['feasible'],
-            }
-            if ligand_count > 1:
-                preset['cut'] = item['cut']
-                preset['blocked'] = item['blocked']
-                preset['worst_all'] = item['worst_all']
-            presets.append(preset)
-        if len(presets) == 4:
-            break
+    presets, candidates = _search_split_presets(
+        ligand_infos, sample, sub_in, _fib_sphere(800), fast=True)
     feasible_count = sum(1 for item in candidates if item['feasible'])
     note(f'split search: {feasible_count}/{len(candidates)} directions allow ligand 1 to be '
          'pulled out; best ' + ', '.join(
@@ -743,7 +793,6 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
             'cavity': cavity_meta,
             'extra': extra_meta,
             'alignment': info['alignment'],
-            'licorice': info['licorice'],
             'sdf': {
                 'receptor': receptor_sdf,
                 'ligand': {**info['sdf'], 'section': 'sdf_lig'},
@@ -756,11 +805,11 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
         for index, info in enumerate(ligand_infos):
             entry = dict(_part_stats(info['V'], info['F']), name=info['name'],
                          role=info['role'], pos=f'lig{index}_pos', idx=f'lig{index}_idx',
-                         alignment=info['alignment'], licorice=info['licorice'],
+                         alignment=info['alignment'],
                          sdf=info['sdf'], fit=info['fit'])
             entries.append(entry)
         legacy = {key: value for key, value in entries[0].items()
-                  if key not in ('alignment', 'licorice', 'sdf', 'fit')}
+                  if key not in ('alignment', 'sdf', 'fit')}
         legacy['pos'] = 'lig_pos'
         legacy['idx'] = 'lig_idx'
         legacy_sdf = dict(entries[0]['sdf'])
@@ -774,7 +823,6 @@ def prepare(receptor, ligands, *, licorice=None, receptor_name=None,
             'cavity': cavity_meta,
             'extra': extra_meta,
             'alignment': entries[0]['alignment'],
-            'licorice': entries[0]['licorice'],
             'sdf': {'receptor': receptor_sdf, 'ligand': legacy_sdf},
             'fit': entries[0]['fit'],
             'split_presets': presets,

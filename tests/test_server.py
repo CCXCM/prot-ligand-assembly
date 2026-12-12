@@ -139,16 +139,19 @@ def test_upload_keeps_plain_name_and_stores_sanitised(server, meshes):
     assert '/' not in matches[0].name and '..' not in matches[0].name
 
 
-def test_prepare_returns_summary_and_blob(server, meshes):
+def test_prepare_returns_summary_and_blob(server, meshes, tmp_path):
     receptor_path, ligand_path = meshes
     receptor_status, receptor = upload(server, receptor_path, 'receptor.stl')
     ligand_status, ligand = upload(server, ligand_path, 'ligand.stl')
     assert receptor_status == ligand_status == 200
+    legacy_licorice = tmp_path / 'sticks.wrl'
+    legacy_licorice.write_text('legacy stick model, ignored by the server\n')
+    _, licorice = upload(server, legacy_licorice, 'sticks.wrl')
 
     request = {
         'receptor': receptor['id'],
         'ligand': ligand['id'],
-        'licorice': None,
+        'licorice': licorice['id'],
         'receptor_name': '6W63',
         'ligand_name': 'X77',
         'units': 'angstrom',
@@ -183,6 +186,8 @@ def test_prepare_returns_summary_and_blob(server, meshes):
     assert not isinstance(summary['min_clearance'], bool)
     assert type(summary['split_presets']) is int
     assert summary['split_presets'] == 4
+    assert 'licorice' not in summary
+    assert all('licorice' not in item for item in summary['ligands'])
 
     status, headers, blob = call(server, 'GET', payload['blob'])
     assert status == 200
@@ -191,6 +196,7 @@ def test_prepare_returns_summary_and_blob(server, meshes):
     assert bundle.meta['receptor']['name'] == '6W63'
     assert bundle.meta['ligand']['name'] == 'X77'
     assert bundle.meta['format'] == 'asm1'
+    assert 'licorice' not in bundle.meta
 
 
 def test_prepare_with_ligands_array(server, meshes, tmp_path):
@@ -201,12 +207,16 @@ def test_prepare_with_ligands_array(server, meshes, tmp_path):
     second_vertices, second_faces = icosphere(0.7, 1, center=(0.2, 0.4, 0.1))
     write_stl(str(second_path), second_vertices, second_faces)
     _, second = upload(server, second_path, 'second.stl')
+    legacy_licorice = tmp_path / 'sticks.wrl'
+    legacy_licorice.write_text('legacy stick model, ignored by the server\n')
+    _, licorice = upload(server, legacy_licorice, 'sticks.wrl')
 
     request = {
         'receptor': receptor['id'],
         'ligands': [
             {'file': first['id'], 'name': 'A', 'role': 'drug', 'licorice': None},
-            {'file': second['id'], 'name': 'B', 'role': 'cofactor'},
+            {'file': second['id'], 'name': 'B', 'role': 'cofactor',
+             'licorice': [licorice['id']]},
         ],
         'receptor_name': 'REC',
         'units': 'angstrom',
@@ -223,6 +233,8 @@ def test_prepare_with_ligands_array(server, meshes, tmp_path):
     assert [entry['name'] for entry in summary['ligands']] == ['A', 'B']
     assert [entry['role'] for entry in summary['ligands']] == ['drug', 'cofactor']
     assert summary['ligand']['name'] == 'A'
+    assert 'licorice' not in summary
+    assert all('licorice' not in item for item in summary['ligands'])
     for entry in summary['ligands']:
         assert isinstance(entry['nVerts'], int)
         assert isinstance(entry['nTris'], int)
@@ -237,6 +249,8 @@ def test_prepare_with_ligands_array(server, meshes, tmp_path):
     assert [entry['name'] for entry in meta['ligands']] == ['A', 'B']
     assert [entry['role'] for entry in meta['ligands']] == ['drug', 'cofactor']
     assert meta['ligand']['name'] == 'A'
+    assert 'licorice' not in meta
+    assert all('licorice' not in entry for entry in meta['ligands'])
 
 
 def test_prepare_unknown_upload_id_is_ok_false(server, meshes):

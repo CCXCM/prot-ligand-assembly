@@ -9,6 +9,8 @@ import { refreshBed } from '../scene/bed.js';
 
 const NO_FIT = { scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] } };
 const selFit = () => S.ligands[S.sel] || NO_FIT;
+const fitState = (mc, tgt) => (mc < -0.005 ? 'bad' : mc < tgt - 0.005 ? 'warn' : 'ok');
+const FIT_TEXT = { bad: '有干涉', warn: '间隙不足', ok: '可装配' };
 
 export function ligandDims(k = S.sel) {
   const L = LIGS[k];
@@ -85,17 +87,15 @@ export function syncUI() {
   }
   setRange('r-rec-op', S.recOpacity, num(S.recOpacity * 100, 0));
   setRange('r-lig-op', S.ligOpacity, num(S.ligOpacity * 100, 0));
-  setRange('r-stick', S.stick, num(S.stick, 2));
   setRange('r-az', S.split.az, num(S.split.az, 0));
   setRange('r-el', S.split.el, num(S.split.el, 0));
   setRange('r-off', S.split.off, num(S.split.off, 1));
   setRange('r-exp', S.split.explode, num(S.split.explode, 1));
-  setRange('r-trav', S.split.travel, num(S.split.travel, 1));
   setRange('r-md', S.magD, num(S.magD, 1));
   setRange('r-mh', S.magH, num(S.magH, 1));
   setRange('r-hd', S.holeDepth, num(S.holeDepth, 1));
   setRange('r-hg', S.holeGap, num(S.holeGap, 2));
-  const checks = [['c-rec', S.showRec], ['c-skel', S.showSkel], ['c-cav', S.showCav], ['c-mag', S.showMag],
+  const checks = [['c-rec', S.showRec], ['c-cav', S.showCav], ['c-mag', S.showMag],
     ['c-color', S.showColor], ['c-bed', S.showBed], ['c-axes', S.showAxes], ['c-wire', S.wire],
     ['c-split', S.split.on], ['c-showa', S.split.showA], ['c-showb', S.split.showB], ['c-holes', S.holes], ['c-facedown', S.faceDown]];
   for (const [id, v] of checks) $('#' + id).checked = v;
@@ -130,59 +130,27 @@ export function syncUI() {
 }
 
 export function syncReadouts() {
-  const tgt = S.target, sel = stats.lig[S.sel] || { minClear: 0, tight: 0, contact: 0, buried: 0, path: null, bound: null }, pt = selFit().pose.t;
+  const tgt = S.target, sel = stats.lig[S.sel] || { minClear: 0, tight: 0, contact: 0, buried: 0 }, pt = selFit().pose.t;
   // fit panel: the selected ligand
-  const mc = sel.minClear, sSel = mc < -0.005 ? 'bad' : mc < tgt - 0.005 ? 'warn' : 'ok';
-  setText('m-clear', sgn(mc, 2) + ' mm', sSel);
+  const mc = sel.minClear;
+  setText('m-clear', sgn(mc, 2) + ' mm', fitState(mc, tgt));
   setText('m-inter', mc < 0 ? num(-mc, 2) + ' mm' : '0', mc < 0 ? 'bad' : 'ok');
   setText('m-tight', num(sel.tight * 100, 0) + ' %', sel.tight > 0.02 ? 'warn' : 'ok');
   setText('m-contact', num(sel.contact * 100, 0) + ' %');
   setText('m-buried', num(sel.buried * 100, 0) + ' %');
   setText('m-shift', num(Math.hypot(pt[0], pt[1], pt[2]), 2) + ' mm');
-  // verdicts: every ligand counts
-  const wc = stats.minClear, sFit = wc < -0.005 ? 'bad' : wc < tgt - 0.005 ? 'warn' : 'ok';
-  verdict('v-fit', sFit, sFit === 'ok' ? '可装配' : sFit === 'warn' ? '间隙不足' : '有干涉');
-
-  let sPath = 'idle', tPath = '未拆分';
-  const cut = [], blocked = [];
-  if (S.split.on) {
-    let bad = false, warn = false, any = false;
-    for (let k = 0; k < LIGS.length; k++) {
-      const o = stats.lig[k];
-      if (!o) continue;
-      if (o.cut && k !== S.sel) cut.push(k);
-      if (o.path === null) continue;
-      any = true;
-      if (!o.insertable) { bad = true; blocked.push(k); }
-      else if (o.path < tgt - 0.005) warn = true;
-    }
-    if (!any) tPath = '—';
-    else if (bad) { sPath = 'bad'; tPath = '滑入碰撞'; }
-    else if (warn) { sPath = 'warn'; tPath = '间隙不足'; }
-    else { sPath = 'ok'; tPath = '可装入'; }
-  }
-  verdict('v-path', sPath, tPath);
-  setText('m-path', sel.path === null || sel.path === undefined ? '—' : sgn(sel.path, 2) + ' mm', sel.path === null || sel.path === undefined ? undefined : sPath === 'idle' ? undefined : sPath);
-  setText('m-bound', sel.bound === null || sel.bound === undefined ? '—' : sgn(sel.bound, 2) + ' mm');
+  // verdicts: the worst clearance over all ligands
+  const wc = stats.minClear, sFit = fitState(wc, tgt);
+  verdict('v-fit', sFit, FIT_TEXT[sFit]);
   setText('m-fraca', S.split.on ? num(stats.fracA * 100, 0) + ' %' : '—');
-  const hl = $('#h-lig'), notes = [];
-  if (cut.length) notes.push('切面穿过 ' + cut.map(ligandLabel).join('、'));
-  if (blocked.length) notes.push(blocked.map(ligandLabel).join('、') + ' 无法沿该方向装入');
-  hl.textContent = notes.length ? notes.join('；') + '。' : '';
-  hl.dataset.s = blocked.length ? 'warn' : '';
 
   // table of all ligands
   const table = $('#lig-table');
   table.hidden = LIGS.length < 2;
   $('#lig-body').innerHTML = LIGS.map((L, k) => {
-    const o = stats.lig[k] || {}, s = o.minClear < -0.005 ? 'bad' : o.minClear < tgt - 0.005 ? 'warn' : 'ok';
-    let st = '—', ss = '';
-    if (S.split.on && o.path !== null && o.path !== undefined) {
-      if (!o.insertable) { st = '装不进'; ss = 'bad'; } else if (o.path < tgt - 0.005) { st = '间隙不足'; ss = 'warn'; } else { st = '可装入'; ss = 'ok'; }
-      if (o.cut && k !== S.sel) st += ' · 被切面穿过';
-    }
+    const o = stats.lig[k] || {}, s = fitState(o.minClear || 0, tgt);
     return '<tr data-k="' + k + '"' + (k === S.sel ? ' class="sel"' : '') + '><td>' + esc(ligandLabel(k)) + '</td><td class="n" data-s="' + s + '">' + sgn(o.minClear || 0, 2) + '</td>' +
-      '<td class="n">' + (o.path === null || o.path === undefined ? '—' : sgn(o.path, 2)) + '</td><td data-s="' + ss + '">' + st + '</td></tr>';
+      '<td data-s="' + s + '">' + FIT_TEXT[s] + '</td></tr>';
   }).join('');
 
   const bad = S.magnets.filter((m) => m.st === 'bad').length, warn = S.magnets.filter((m) => m.st === 'warn').length;
@@ -195,8 +163,6 @@ export function syncReadouts() {
   setText('st-size', dim3(rd) + ' mm');
   setText('st-clear', sgn(wc, 2) + ' mm');
   $('#st-clear-cell').dataset.s = sFit;
-  setText('st-path', tPath);
-  $('#st-path-cell').dataset.s = sPath;
   setText('st-mag', !S.magnets.length ? '未放置' : S.magnets.length + ' 个 · ' + (bad ? bad + ' 不合格' : warn ? warn + ' 偏薄' : '达标'));
   $('#st-mag-cell').dataset.s = sMag;
 }

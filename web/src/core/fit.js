@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { S, stats } from './state.js';
 import { clamp, smooth, aa, DEG } from './util.js';
 import { LIGS, REC, SDFR, C, hooks } from './ctx.js';
-import { splitN, splitD } from './split.js';
 
 // ------------------------------------------------------------------ fit
 // Signed distance to ligand k, evaluated in that ligand's own frame (fit scale / offset and manual pose
@@ -90,21 +89,18 @@ export function updateFit() {
   stats.tight = sel.tight || 0; stats.contact = sel.contact || 0; stats.buried = sel.buried || 0;
 }
 
-// ligand colours follow the travel slider: points already clear of half A are unconstrained
+// ligand surface coloured by its clearance to the receptor at rest
 export function colorLigand(k = S.sel) {
   const L = LIGS[k];
   if (!L) return;
-  const sp = S.split, n = splitN(), d = splitD();
-  const trav = sp.on ? aa(sp.travel) : 0, dR = aa(S.pocketOffset), show = S.showColor, tgt = S.target;
-  const lim = !sp.on ? Infinity : sp.showB ? d + aa(sp.explode) : d;
+  const dR = aa(S.pocketOffset), show = S.showColor, tgt = S.target;
   const lc = L.col, lp = L.geo.attributes.position.array;
   const lr = L.tint.r, lg = L.tint.g, lb = L.tint.b;
   const kr = C.bad.r, kg = C.bad.g, kb = C.bad.b, wr = C.warn.r, wg = C.warn.g, wb = C.warn.b;
   for (let i = 0; i < L.n; i++) {
-    const x = lp[3 * i] + n.x * trav, y = lp[3 * i + 1] + n.y * trav, z = lp[3 * i + 2] + n.z * trav;
     let r = lr, g = lg, b = lb;
-    if (show && x * n.x + y * n.y + z * n.z <= lim) {
-      const cl = (SDFR.at(x, y, z) + dR) * S.scale;
+    if (show) {
+      const cl = (SDFR.at(lp[3 * i], lp[3 * i + 1], lp[3 * i + 2]) + dR) * S.scale;
       if (cl < tgt * 2.5) {
         const w = 1 - smooth(tgt, tgt * 2.5, cl), t = clamp(cl / tgt, 0, 1);
         r = lr + (kr + (wr - kr) * t - lr) * w;

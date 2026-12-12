@@ -1,12 +1,10 @@
-// Server mode: upload a receptor and one or more ligands (each with an optional stick model), ask the local
-// server to prepare a bundle, then load it through the normal loadBundle() path. Only initialised when
-// window.__ASM_SERVER__ is set.
+// Server mode: upload a receptor and one or more ligands, ask the local server to prepare a bundle, then
+// load it through the normal loadBundle() path. Only initialised when window.__ASM_SERVER__ is set.
 import { $, flash } from './dom.js';
 import { loadBundle } from './loader.js';
 
 const STATUS = {
   receptor: '正在上传受体模型…',
-  licorice: '正在上传配体骨架…',
   prepare: '正在预处理（模型较大时可能需要 1–2 分钟）…',
   load: '正在载入…',
 };
@@ -62,19 +60,23 @@ function nameOrNull(value) {
   return text ? text : null;
 }
 
+function renumber() {
+  const rows = Array.from($('#lig-rows').children), n = rows.length;
+  rows.forEach((r, i) => {
+    r.querySelector('.b-del-lig').hidden = n < 2;
+    r.querySelector('.l-lig-model').textContent = n > 1 ? '配体 ' + (i + 1) + ' 模型' : '配体模型';
+  });
+}
+
 // one block of inputs per ligand; the first block keeps the ids the single-ligand form had
 function addLigandRow() {
   const rows = $('#lig-rows'), row = document.createElement('div'), first = !rows.children.length;
   row.className = 'lig-form';
-  row.innerHTML = '<div class="row"><label>配体模型</label><input type="file" class="f-lig-model"' + (first ? ' id="f-lig-model"' : '') + ' required></div>' +
+  row.innerHTML = '<div class="row"><label class="l-lig-model">配体模型</label><input type="file" class="f-lig-model"' + (first ? ' id="f-lig-model"' : '') + ' required></div>' +
     '<div class="row"><label>名称 / 角色</label><input type="text" class="in-lig-name"' + (first ? ' id="in-lig-name"' : '') + ' placeholder="名称"><input type="text" class="in-lig-role" placeholder="角色（如 辅因子）"></div>' +
-    '<div class="row"><label>配体骨架</label><input type="file" class="f-licorice"' + (first ? ' id="f-licorice"' : '') + '><button type="button" class="b-del-lig danger">删除</button></div>';
+    '<div class="row lig-form-foot"><button type="button" class="b-del-lig danger">删除配体</button></div>';
   rows.appendChild(row);
-  const n = rows.children.length;
-  for (const r of rows.children) {
-    r.querySelector('.b-del-lig').hidden = n < 2;
-    r.querySelector('label').textContent = n > 1 ? '配体 ' + (Array.prototype.indexOf.call(rows.children, r) + 1) : '配体模型';
-  }
+  renumber();
 }
 
 async function prepare(ev) {
@@ -84,7 +86,6 @@ async function prepare(ev) {
   const receptorFile = $('#f-rec-model').files[0];
   const rows = Array.from($('#lig-rows').children).map((r) => ({
     file: r.querySelector('.f-lig-model').files[0],
-    licorice: r.querySelector('.f-licorice').files[0] || null,
     name: nameOrNull(r.querySelector('.in-lig-name').value),
     role: nameOrNull(r.querySelector('.in-lig-role').value),
   }));
@@ -99,13 +100,7 @@ async function prepare(ev) {
     const ligands = [];
     for (let i = 0; i < rows.length; i++) {
       setStatus('正在上传配体 ' + (rows.length > 1 ? i + 1 : '') + ' 模型…', 'busy');
-      const file = await upload(rows[i].file);
-      let licorice = null;
-      if (rows[i].licorice) {
-        setStatus(STATUS.licorice, 'busy');
-        licorice = await upload(rows[i].licorice);
-      }
-      ligands.push({ file, name: rows[i].name, role: rows[i].role, licorice });
+      ligands.push({ file: await upload(rows[i].file), name: rows[i].name, role: rows[i].role });
     }
     setStatus(STATUS.prepare, 'busy');
     const data = await fetchJson('/api/prepare', {
@@ -153,11 +148,7 @@ export function initServerImport() {
     const b = e.target.closest('.b-del-lig');
     if (!b || $('#lig-rows').children.length < 2) return;
     b.closest('.lig-form').remove();
-    const n = $('#lig-rows').children.length;
-    for (const r of $('#lig-rows').children) {
-      r.querySelector('.b-del-lig').hidden = n < 2;
-      r.querySelector('label').textContent = n > 1 ? '配体 ' + (Array.prototype.indexOf.call($('#lig-rows').children, r) + 1) : '配体模型';
-    }
+    renumber();
   });
   form.addEventListener('submit', prepare);
   // If the build has no embedded model, point the overlay at this form instead of the .blob button.

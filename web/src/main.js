@@ -1,20 +1,19 @@
 // Entry point: initialise the app once, wire the presentation hooks, then load the embedded model.
-import { META, SDFR, SDFL, REC, LIGS, camera, raycaster, hooks, hasModel } from './core/ctx.js';
+import { META, SDFR, SDFL, REC, LIGS, camera, raycaster, controls, hooks, hasModel } from './core/ctx.js';
 import { S, stats } from './core/state.js';
 import { V3 } from './core/util.js';
-import { splitN, splitD, searchSplit } from './core/split.js';
+import { splitN, splitD } from './core/split.js';
 import { solveFit } from './core/fit.js';
 import { addMagnet, addPlanePair } from './core/magnets.js';
 import { march, visibleRec } from './core/picking.js';
 import { buildHalf } from './core/clip.js';
 import { halfFragments } from './core/fragments.js';
-import { initScene, resize, startRenderLoop } from './scene/renderer.js';
+import { initScene, resize, startRenderLoop, renderIfNeeded } from './scene/renderer.js';
 import { buildBed } from './scene/bed.js';
 import { buildGizmo } from './scene/gizmo.js';
 import { initMagAssets } from './scene/magnets.js';
 import { $, flash } from './ui/dom.js';
 import { initUI } from './ui/events.js';
-import { tick } from './ui/play.js';
 import { refresh, selectLigand } from './ui/refresh.js';
 import { syncNames } from './ui/panels.js';
 import { setPick, syncPickUi } from './ui/picking.js';
@@ -31,7 +30,7 @@ hooks.sessionReset = markImportsDirty;
 // window.__asm: debug / test hook described in ARCHITECTURE.md.
 const api = {
   S, stats, REC,
-  splitN, splitD, refresh, searchSplit, addPlanePair, addMagnet, setPick, solveFit, selectLigand,
+  splitN, splitD, refresh, addPlanePair, addMagnet, setPick, solveFit, selectLigand,
   march, visibleRec, buildHalf, halfFragments, V3, loadBundle,
 };
 Object.defineProperties(api, {
@@ -63,6 +62,11 @@ function showEmpty() {
   f.classList.add('info');
   f.innerHTML = '<b>没有嵌入模型数据</b>三维视图需要模型数据才能显示。请用左侧的“导入模型数据 (.blob)”按钮，或把 asmfit 生成的 .blob 文件拖进页面。';
   flash('没有嵌入模型数据：请导入 .blob 模型文件');
+}
+
+function tick() {
+  controls.update();
+  renderIfNeeded();
 }
 
 async function boot() {

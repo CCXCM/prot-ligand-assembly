@@ -74,7 +74,6 @@ export function applyConfigData(cfg) {
   }
   S.split.on = !!sp.enabled;
   S.split.explode = clamp(val(sp.explode_mm, 0), 0, 40);
-  S.split.travel = 0;
 
   for (const m of S.magnets) scene.remove(m.group);
   S.magnets.length = 0;

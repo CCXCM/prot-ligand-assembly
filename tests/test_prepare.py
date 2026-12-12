@@ -7,14 +7,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from asmfit import meshlib as ml
 from asmfit.bundle import read_bundle
 from asmfit.meshlib import write_stl
-from asmfit.prepare import _split_metrics, _split_score, prepare
+from asmfit.prepare import (_fib_sphere, _make_sampler, _search_split_presets,
+                            _split_metrics, _split_score, prepare)
 from conftest import icosphere, part_mesh, rotation_matrix
 
 EXPECTED_CENTROID = np.array([3.042, 2.219, 18.928])
 MULTILIGAND_FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'multiligand.blob'
-LEGACY_LIGAND_KEYS = ('alignment', 'licorice', 'sdf', 'fit')
+LEGACY_LIGAND_KEYS = ('alignment', 'sdf', 'fit')
 
 
 def export_part(bundle, name, path):
@@ -36,13 +38,67 @@ def legacy_view(entry):
     return view
 
 
+def assert_no_licorice(meta):
+    assert 'licorice' not in meta
+    assert 'licorice' not in meta.get('ligand', {})
+    for entry in meta.get('ligands') or []:
+        assert 'licorice' not in entry
+
+
 def assert_single_ligand_layout(meta, sections):
     assert 'ligands' not in meta
     assert set(meta) == {'format', 'units', 'sections', 'receptor', 'ligand', 'cavity',
-                         'extra', 'alignment', 'licorice', 'sdf', 'fit', 'split_presets'}
+                         'extra', 'alignment', 'sdf', 'fit', 'split_presets'}
     assert set(meta['split_presets'][0]) == {'n', 'd', 'worst', 'fracA', 'feasible'}
     assert set(sections) == {'rec_pos', 'rec_idx', 'lig_pos', 'lig_idx',
                              'sdf_rec', 'sdf_lig'}
+    assert_no_licorice(meta)
+
+
+@pytest.fixture(scope='module')
+def multiligand_split_data():
+    bundle = read_bundle(MULTILIGAND_FIXTURE.read_bytes())
+    meta = bundle.meta
+    infos = []
+    for entry in meta['ligands']:
+        V = decode_part(bundle, entry)
+        infos.append({'V': V, 'centroid': V.mean(0), 'fit': entry['fit']})
+    sdf = meta['sdf']['receptor']
+    encoded = bundle.sections[sdf['section']]
+    grid = ml.decode_sdf(encoded, range_=float(sdf['range'])).reshape(
+        tuple(int(dim) for dim in sdf['dims']))
+    lo = np.asarray(sdf['origin'], dtype=np.float64)
+    h = float(sdf['h'])
+    dims = np.asarray(sdf['dims'], dtype=int)
+    sample = _make_sampler(lo, h, dims, grid)
+    sub = np.stack(np.meshgrid(
+        *[lo[axis] + h * np.arange(0, dims[axis], 2) for axis in range(3)],
+        indexing='ij'), -1).reshape(-1, 3)
+    sub_in = sub[grid[::2, ::2, ::2].reshape(-1) < 0]
+    return {'infos': infos, 'sample': sample, 'sub_in': sub_in,
+            'directions': _fib_sphere(800)}
+
+
+@pytest.fixture(scope='module')
+def multiligand_search(multiligand_split_data):
+    data = multiligand_split_data
+    presets, candidates = _search_split_presets(
+        data['infos'], data['sample'], data['sub_in'], data['directions'], fast=True)
+    return {**data, 'presets': presets, 'candidates': candidates}
+
+
+def test_fast_split_selection_matches_brute_force(multiligand_search):
+    data = multiligand_search
+    brute, _ = _search_split_presets(
+        data['infos'], data['sample'], data['sub_in'], data['directions'], fast=False)
+    assert data['presets'] == brute
+
+
+def test_chosen_presets_avoid_sliver_cuts(multiligand_search):
+    presets = multiligand_search['presets']
+    candidates = multiligand_search['candidates']
+    assert any(abs(candidate['fracA'] - 0.5) <= 0.2 for candidate in candidates)
+    assert all(abs(preset['fracA'] - 0.5) <= 0.2 for preset in presets)
 
 
 def test_prepare_extracted_fixture_meshes(fixture_bundle, tmp_path):
@@ -67,6 +123,7 @@ def test_prepare_extracted_fixture_meshes(fixture_bundle, tmp_path):
     assert meta['fit']['ligand_min_clearance'] == pytest.approx(-0.679, abs=0.005)
     assert meta['alignment']['found'] is False
     assert len(meta['split_presets']) == 4
+    assert all(abs(preset['fracA'] - 0.5) <= 0.2 for preset in meta['split_presets'])
     assert meta['sdf']['receptor']['dims'] == fixture_meta['sdf']['receptor']['dims']
     assert meta['sdf']['ligand']['dims'] == fixture_meta['sdf']['ligand']['dims']
     assert meta['cavity'] is None
@@ -214,8 +271,8 @@ def test_prepare_multiple_ligands(tmp_path):
     assert meta['ligand'] == legacy_view(first)
     assert meta['alignment'] == first['alignment']
     assert meta['fit'] == first['fit']
-    assert meta['licorice'] == first['licorice']
     assert meta['sdf']['ligand'] == {**first['sdf'], 'section': 'sdf_lig'}
+    assert_no_licorice(meta)
 
     presets = meta['split_presets']
     assert len(presets) == 4
@@ -257,6 +314,7 @@ def test_multiligand_fixture():
     assert np.linalg.norm(np.asarray(second['centroid']) - EXPECTED_CENTROID) >= 8.0
     assert second['fit']['ligand_min_clearance'] >= 0.4
     assert meta['ligand'] == legacy_view(first)
+    assert_no_licorice(meta)
     assert set(bundle.sections) >= {'lig0_pos', 'lig0_idx', 'lig1_pos', 'lig1_idx',
                                     'sdf_lig0', 'sdf_lig1',
                                     'lig_pos', 'lig_idx', 'sdf_lig'}
@@ -265,7 +323,20 @@ def test_multiligand_fixture():
     assert np.array_equal(bundle.sections['sdf_lig'], bundle.sections['sdf_lig0'])
     presets = meta['split_presets']
     assert len(presets) == 4
-    for preset in presets:
+    expected_presets = [
+        (0.4972054380664653, True, [], -0.5905983528461817, -0.5905983528461817),
+        (0.5145015105740182, True, [], -0.6791780156081535, -0.6791780156081535),
+        (0.5041792547834844, True, [1], -0.6791780156081535, -0.6791780156081535),
+        (0.4956445115810675, True, [1], -0.5905983528461817, -0.5905983528461817),
+    ]
+    for preset, expected in zip(presets, expected_presets):
+        frac, feasible, blocked, worst, worst_all = expected
+        assert preset['fracA'] == pytest.approx(frac, abs=1e-9)
+        assert preset['feasible'] is feasible
+        assert preset['blocked'] == blocked
+        assert preset['worst'] == pytest.approx(worst, abs=1e-9)
+        assert preset['worst_all'] == pytest.approx(worst_all, abs=1e-9)
+        assert abs(preset['fracA'] - 0.5) <= 0.2
         assert {'cut', 'blocked', 'worst_all'} <= set(preset)
         expected_cut = []
         for index in (1,):
@@ -274,6 +345,23 @@ def test_multiligand_fixture():
             if signed.max() > 0.3 and signed.min() < -0.3:
                 expected_cut.append(index)
         assert preset['cut'] == expected_cut
+
+
+def test_prepared_bundles_have_no_licorice_keys(tmp_path):
+    outer, outer_faces = icosphere(10.0, 2)
+    ligand, ligand_faces = icosphere(0.8, 1, center=(0.0, 10.0, 0.0))
+    receptor = tmp_path / 'receptor.stl'
+    ligand_path = tmp_path / 'ligand.stl'
+    write_stl(str(receptor), outer, outer_faces)
+    write_stl(str(ligand_path), ligand, ligand_faces)
+
+    single_meta = read_bundle(prepare(str(receptor), str(ligand_path),
+                                      units='angstrom', h=1.0)).meta
+    assert_no_licorice(single_meta)
+
+    multiple_meta = read_bundle(MULTILIGAND_FIXTURE.read_bytes()).meta
+    assert len(multiple_meta['ligands']) == 2
+    assert_no_licorice(multiple_meta)
 
 
 def test_split_metrics_cut_and_blocked_on_known_planes():
@@ -300,5 +388,7 @@ def test_split_metrics_cut_and_blocked_on_known_planes():
     assert metrics['insertable'] is False
     assert metrics['worst'] == pytest.approx(-1.0)
 
-    assert _split_score(True, 0.5, 0.5, 0) == pytest.approx(100.5)
-    assert _split_score(False, -0.2, 0.75, 2) == pytest.approx(-60.35)
+    assert _split_score(True, 0.5, 0) == pytest.approx(0.12)
+    assert _split_score(False, 0.5, 0) == pytest.approx(0.0)
+    assert _split_score(True, 0.3, 2) == pytest.approx(-0.16)
+    assert _split_score(False, 0.8, 1) == pytest.approx(-0.34)

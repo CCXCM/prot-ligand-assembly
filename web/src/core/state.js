@@ -17,12 +17,12 @@ function defaults() {
     pocketOffset: 0,       // receptor surface moved inwards, mm
     ligands: [],           // per ligand: scale, offset (mm) and manual pose { t: mm, r: degrees }
     sel: 0,                // the ligand the sliders and the split plane refer to
-    recOpacity: 0.38, ligOpacity: 1, stick: 0.8,
-    showRec: true, showLig: [], showSkel: false, showCav: false, showMag: true,
+    recOpacity: 0.38, ligOpacity: 1,
+    showRec: true, showLig: [], showCav: false, showMag: true,
     showColor: true, showBed: true, showAxes: true, wire: false,
     holeDepth: 2.0, holeGap: 0.15, holes: true, faceDown: true,   // magnet pockets in the exported halves
     // anchor: the point the plane's offset is measured from (angstrom), null = the selected ligand's centre
-    split: { on: false, az: 0, el: 0, off: 0, anchor: null, explode: 0, travel: 0, showA: true, showB: true },
+    split: { on: false, az: 0, el: 0, off: 0, anchor: null, explode: 0, showA: true, showB: true },
     magD: 5, magH: 2, pick: null,
     printer: 'a1mini', nozzle: 0.4, bed: [180, 180, 180],
     magnets: [], nextMag: 1, imports: [], nextImp: 1,
@@ -30,9 +30,9 @@ function defaults() {
 }
 
 export const S = defaults();
-// minClear is the worst clearance over all ligands; tight / contact / buried and path / bound are the selected
-// ligand's; lig[k] holds the same numbers per ligand (plus insertable, cut, side).
-export const stats = { minClear: 0, tight: 0, contact: 0, buried: 0, path: null, bound: 0, fracA: 0.5, lig: [] };
+// minClear is the worst clearance over all ligands; tight / contact / buried are the selected ligand's;
+// lig[k] holds the same numbers per ligand.
+export const stats = { minClear: 0, tight: 0, contact: 0, buried: 0, fracA: 0.5, lig: [] };
 
 // Back to the state of a freshly loaded model, without replacing the S / stats objects.
 // The printer choice is a user preference, not part of the model session, so it survives a reload.
@@ -42,5 +42,5 @@ export function resetState(nLigands = 0) {
   S.printer = keep.printer; S.nozzle = keep.nozzle; S.bed = keep.bed;
   S.ligands = Array.from({ length: nLigands }, ligandDefaults);
   S.showLig = Array(nLigands).fill(true);
-  Object.assign(stats, { minClear: 0, tight: 0, contact: 0, buried: 0, path: null, bound: 0, fracA: 0.5, lig: [] });
+  Object.assign(stats, { minClear: 0, tight: 0, contact: 0, buried: 0, fracA: 0.5, lig: [] });
 }

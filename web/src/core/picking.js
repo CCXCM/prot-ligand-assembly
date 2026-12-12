@@ -12,18 +12,13 @@ export function visibleRec(x, y, z) {
   return (sp.showA && s <= d) || (sp.showB && s >= d + e);
 }
 
-// First hit of the ray with the receptor ('rec') or with ligand number k (0-based). The ligand is tested at
-// its current position on screen (travel slider included).
+// First hit of the ray with the receptor ('rec') or with ligand number k (0-based).
 export function march(o, dir, which) {
   const isLig = which !== 'rec', k = isLig ? which : 0, L = isLig ? LIGS[k] : null;
   if (isLig && !L) return null;
-  const step = 0.35, shift = isLig ? L.mesh.position : null, dR = aa(S.pocketOffset);
+  const step = 0.35, dR = aa(S.pocketOffset);
   const f = isLig ? (x, y, z) => ligSdfAt(x, y, z, k) : (x, y, z) => SDFR.at(x, y, z) + dR;
-  const at = (t) => {
-    let x = o.x + dir.x * t, y = o.y + dir.y * t, z = o.z + dir.z * t;
-    if (shift) { x -= shift.x; y -= shift.y; z -= shift.z; }
-    return [x, y, z];
-  };
+  const at = (t) => [o.x + dir.x * t, o.y + dir.y * t, o.z + dir.z * t];
   let prev = null, prevT = 0, prevVis = true;
   for (let t = 0; t < 1500; t += step) {
     const [x, y, z] = at(t);

@@ -28,9 +28,6 @@ def _build_parser() -> argparse.ArgumentParser:
     prep.add_argument('receptor', help='receptor mesh (.wrl, .stl, .obj or .ply)')
     prep.add_argument('ligands', nargs='+', metavar='LIGAND',
                       help='one or more ligand meshes (.wrl, .stl, .obj or .ply)')
-    prep.add_argument('-l', '--licorice', action='append', default=None,
-                      metavar='LICORICE',
-                      help='optional PyMOL licorice VRML; repeat once per ligand')
     prep.add_argument('--ligand-role', action='append', default=None, metavar='ROLE',
                       help='free-text role label; repeat once per ligand')
     prep.add_argument('-o', '--out-dir', default=None,
@@ -69,7 +66,6 @@ def _run_prepare(args) -> int:
 
     blob = prepare(
         args.receptor, args.ligands,
-        licorice=args.licorice,
         receptor_name=args.receptor_name,
         ligand_names=args.ligand_name,
         ligand_roles=args.ligand_role,

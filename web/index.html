@@ -75,11 +75,6 @@
         <div class="row"><label for="r-lig-op">透明度</label><input type="range" id="r-lig-op" min="0.05" max="1" step="0.01"><output id="o-lig-op"></output><span class="unit">%</span></div>
       </div>
       <div class="part">
-        <div class="part-head"><span class="sw" style="background:#4d7dff"></span><span class="name">配体骨架</span><span class="dim">licorice</span>
-          <label class="check"><input type="checkbox" id="c-skel"></label></div>
-        <div class="row"><label for="r-stick">棒粗细</label><input type="range" id="r-stick" min="0.4" max="3" step="0.05"><output id="o-stick"></output><span class="unit">mm</span></div>
-      </div>
-      <div class="part">
         <div class="part-head"><span class="sw" style="background:#c56bff"></span><span class="name">内部空腔</span><span class="dim">不打印</span>
           <label class="check"><input type="checkbox" id="c-cav"></label></div>
       </div>
@@ -115,7 +110,6 @@
   <aside class="panel right" aria-label="装配检查">
     <div class="verdicts">
       <div class="verdict" id="v-fit" data-s="idle"><span class="k">配合</span><span class="v">—</span></div>
-      <div class="verdict" id="v-path" data-s="idle"><span class="k">装入</span><span class="v">—</span></div>
       <div class="verdict" id="v-mag" data-s="idle"><span class="k">磁铁</span><span class="v">—</span></div>
     </div>
     <nav class="tabs" id="tabs">
@@ -173,7 +167,7 @@
           <div class="bar"></div>
           <div class="ticks"><span>干涉</span><span>0</span><span id="lg-target"></span><span>充足</span></div>
         </div>
-        <table class="dims lig-table" id="lig-table" hidden><thead><tr><th>配体</th><th>最小间隙</th><th>路径最差</th><th>状态</th></tr></thead><tbody id="lig-body"></tbody></table>
+        <table class="dims lig-table" id="lig-table" hidden><thead><tr><th>配体</th><th>最小间隙</th><th>状态</th></tr></thead><tbody id="lig-body"></tbody></table>
       </div>
     </section>
 
@@ -185,7 +179,6 @@
         <div class="row"><label for="r-el">法向仰角</label><input type="range" id="r-el" min="-90" max="90" step="1"><output id="o-el"></output><span class="unit">°</span></div>
         <div class="row"><label for="r-off">切面位置</label><input type="range" id="r-off" min="-25" max="25" step="0.1"><output id="o-off"></output><span class="unit">mm</span></div>
         <div class="btnrow" id="split-presets">
-          <button data-p="auto" title="搜索一个配体能无碰撞滑入 A 半的方向">自动推荐</button>
           <button data-p="0">推荐 1</button>
           <button data-p="1">推荐 2</button>
           <button data-p="2">推荐 3</button>
@@ -197,23 +190,18 @@
         <p class="hint">配体深埋口袋，必须把受体拆开才放得进去。切面最好穿过配体中部，并朝向口袋开口。</p>
       </div>
       <div class="group">
-        <h3>装配演示</h3>
+        <h3>拆分预览</h3>
         <div class="row"><label for="r-exp">爆炸距离</label><input type="range" id="r-exp" min="0" max="40" step="0.1"><output id="o-exp"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-trav">配体行程</label><input type="range" id="r-trav" min="0" max="100" step="0.5"><output id="o-trav"></output><span class="unit">mm</span></div>
         <div class="btnrow">
-          <button id="b-play">▶ 播放装入</button>
           <button id="b-look">看向切面</button>
           <label class="check"><input type="checkbox" id="c-showa" checked>A 半</label>
           <label class="check"><input type="checkbox" id="c-showb" checked>B 半</label>
         </div>
-        <dl class="readout" style="margin-top:11px">
-          <div><dt>路径最差间隙</dt><dd id="m-path">—</dd></div>
-          <div><dt>起始姿态</dt><dd id="m-bound">—</dd></div>
+        <dl class="readout" style="margin-top:11px;grid-template-columns:max-content">
           <div><dt>A 半体积</dt><dd id="m-fraca">—</dd></div>
         </dl>
-        <p class="hint">“路径最差间隙”是配体沿法向滑入 A 半全程中出现的最小间隙；不小于“起始姿态”即可无碰撞装入。</p>
+        <p class="hint">把 B 半沿法向移开，查看切面和磁铁位点。</p>
         <p class="hint" id="h-frag"></p>
-        <p class="hint" id="h-lig"></p>
       </div>
     </section>
 
@@ -274,7 +262,6 @@
     <div class="cell"><i>比例</i><b id="st-scale">—</b></div>
     <div class="cell"><i>受体</i><b id="st-size">—</b></div>
     <div class="cell" id="st-clear-cell"><i>最小间隙</i><b id="st-clear">—</b></div>
-    <div class="cell" id="st-path-cell"><i>装入路径</i><b id="st-path">—</b></div>
     <div class="cell" id="st-mag-cell"><i>磁铁</i><b id="st-mag">—</b></div>
     <div class="cell grow" id="st-msg"></div>
   </footer>

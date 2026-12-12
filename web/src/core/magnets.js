@@ -12,7 +12,7 @@ export function hostLigand(m) {
   return m.host.startsWith('lig:') ? +m.host.slice(4) : -1;
 }
 
-// seated = true ignores the explode / travel demo offsets (used for the wall checks)
+// seated = true ignores the explode offset of the B half (used for the wall checks)
 export function magnetWorld(m, out, seated) {
   const k = hostLigand(m);
   if (k >= 0 && LIGS[k]) {
@@ -20,7 +20,6 @@ export function magnetWorld(m, out, seated) {
     const dx = s * (m.pos.x - c.x) - dL * m.axis.x, dy = s * (m.pos.y - c.y) - dL * m.axis.y, dz = s * (m.pos.z - c.z) - dL * m.axis.z;
     out.pos.set(c.x + R[0] * dx + R[1] * dy + R[2] * dz + T[0], c.y + R[3] * dx + R[4] * dy + R[5] * dz + T[1], c.z + R[6] * dx + R[7] * dy + R[8] * dz + T[2]);
     out.axis.set(R[0] * m.axis.x + R[1] * m.axis.y + R[2] * m.axis.z, R[3] * m.axis.x + R[4] * m.axis.y + R[5] * m.axis.z, R[6] * m.axis.x + R[7] * m.axis.y + R[8] * m.axis.z);
-    if (S.split.on && !seated) out.pos.addScaledVector(splitN(), aa(S.split.travel));
   } else if (m.host === 'A' || m.host === 'B') {
     const n = splitN(), [t1, t2] = planeBasis(n);
     out.pos.copy(splitAnchor()).addScaledVector(n, aa(S.split.off)).addScaledVector(t1, m.uv[0]).addScaledVector(t2, m.uv[1]);

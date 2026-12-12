@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { S } from '../core/state.js';
 import { AX, V3, aa } from '../core/util.js';
 import { META, REC, LIGS, C, scene, planeA, planeB, requestRender, setLigands } from '../core/ctx.js';
@@ -17,7 +16,7 @@ export function hatchTexture() {
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, 64, 64);
   g.strokeStyle = '#b9b2a4'; g.lineWidth = 7;
   g.beginPath(); g.moveTo(-8, 72); g.lineTo(72, -8); g.stroke();
-  g.beginPath(); g.moveTo(-72, 72); g.lineTo(72, -72); g.stroke();
+  g.beginPath(); g.moveTo(-72, 72); g.lineTo(72, -8); g.stroke();
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -78,7 +77,7 @@ export function placeCap(cap, n, d) {
 }
 
 // ------------------------------------------------------------------ ligands
-// One mesh, distance field and stick model per ligand; the selected one is LIG (see core/ctx.js).
+// One mesh and distance field per ligand; the selected one is LIG (see core/ctx.js).
 export function buildLigands(sec) {
   const list = META.ligands.map((m, k) => {
     const geo = geometryFrom(sec[m.pos], m.bbox, sec[m.idx]);
@@ -87,7 +86,7 @@ export function buildLigands(sec) {
       base: geo.attributes.position.array.slice(), nrm: geo.attributes.normal.array.slice(),
       clear: new Float32Array(m.nVerts), col: new Float32Array(m.nVerts * 3),
       c: V3(...m.centroid), poseR: [1, 0, 0, 0, 1, 0, 0, 0, 1], poseT: [0, 0, 0], poseQ: new THREE.Quaternion(),
-      volume: m.volume, sdf: new SDF(sec[m.sdf.section], m.sdf), tint: C.ligs[k % C.ligs.length], skel: null,
+      volume: m.volume, sdf: new SDF(sec[m.sdf.section], m.sdf), tint: C.ligs[k % C.ligs.length],
     };
     geo.setAttribute('color', new THREE.BufferAttribute(L.col, 3));
     L.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 });
@@ -97,34 +96,6 @@ export function buildLigands(sec) {
     return L;
   });
   setLigands(list);
-  for (let k = 0; k < list.length; k++) buildSkel(k);
-}
-
-// stick model of ligand k (no argument: all of them, e.g. after the stick radius changed)
-export function buildSkel(k) {
-  const all = k === undefined;
-  for (let i = 0; i < LIGS.length; i++) {
-    if (!all && i !== k) continue;
-    const L = LIGS[i];
-    if (L.skel) { scene.remove(L.skel); L.skel.geometry.dispose(); L.skel.material.dispose(); L.skel = null; }
-    const rStick = aa(S.stick), ext = Math.min(rStick * 0.6, 0.3), parts = [];
-    const q = new THREE.Quaternion(), col = new THREE.Color();
-    for (const p of L.meta.licorice) {
-      const g = new THREE.CylinderGeometry(rStick, rStick, p.h + 2 * ext, 14, 1, false);
-      g.applyQuaternion(q.setFromUnitVectors(AX.Y, V3(...p.axis)));
-      g.translate(p.c[0], p.c[1], p.c[2]);
-      col.setRGB(p.color[0], p.color[1], p.color[2], THREE.SRGBColorSpace);
-      const arr = new Float32Array(g.attributes.position.count * 3);
-      for (let j = 0; j < arr.length; j += 3) { arr[j] = col.r; arr[j + 1] = col.g; arr[j + 2] = col.b; }
-      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-      parts.push(g);
-    }
-    if (!parts.length) continue;                 // no stick model for this ligand
-    const geo = mergeGeometries(parts, false);
-    parts.forEach((g) => g.dispose());
-    L.skel = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }));
-    scene.add(L.skel);
-  }
 }
 
 export function buildCavity(sec) {
@@ -154,14 +125,6 @@ export function applySplit() {
     setVis(REC.A, show, true);
     setVis(REC.B, false);
   }
-  const off = sp.on ? aa(sp.travel) : 0;
-  for (const L of LIGS) {
-    L.mesh.position.copy(n).multiplyScalar(off);
-    if (!L.skel) continue;
-    const c = L.c, R = L.poseR, T = L.poseT;
-    L.skel.quaternion.copy(L.poseQ);
-    L.skel.position.set(c.x + T[0] - (R[0] * c.x + R[1] * c.y + R[2] * c.z), c.y + T[1] - (R[3] * c.x + R[4] * c.y + R[5] * c.z), c.z + T[2] - (R[6] * c.x + R[7] * c.y + R[8] * c.z)).addScaledVector(n, off);
-  }
   placeMagnets();
   requestRender();
 }
@@ -177,7 +140,6 @@ export function syncMaterials() {
     if (L.mat.transparent !== (lo < 0.995)) { L.mat.transparent = lo < 0.995; L.mat.needsUpdate = true; }
     L.mat.opacity = lo;
     L.mesh.visible = S.showLig[L.k];
-    if (L.skel) L.skel.visible = S.showSkel;
   }
   if (REC.cav) REC.cav.visible = S.showCav;
   const rep = REC.radius * 2.1 / aa(1.6);
@@ -198,9 +160,6 @@ export function disposeParts() {
   if (REC.cav) { scene.remove(REC.cav); REC.cav.geometry.dispose(); REC.cav.material.dispose(); REC.cav = null; }
   if (REC.geo) { REC.geo.dispose(); REC.geo = null; }
   if (REC.capTex) { REC.capTex.dispose(); REC.capTex = null; }
-  for (const L of LIGS) {
-    if (L.skel) { scene.remove(L.skel); L.skel.geometry.dispose(); L.skel.material.dispose(); }
-    scene.remove(L.mesh); L.mat.dispose(); L.geo.dispose();
-  }
+  for (const L of LIGS) { scene.remove(L.mesh); L.mat.dispose(); L.geo.dispose(); }
   setLigands([]);
 }

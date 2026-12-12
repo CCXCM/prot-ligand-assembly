@@ -3,7 +3,7 @@ import { $, $$, flash } from './dom.js';
 import { S, PRINTERS } from '../core/state.js';
 import { AX, DEG, V3, num } from '../core/util.js';
 import { META, REC, LIG, camera, scene } from '../core/ctx.js';
-import { searchSplit, setSplitNormal, splitN } from '../core/split.js';
+import { setSplitNormal, splitN } from '../core/split.js';
 import { solveFit } from '../core/fit.js';
 import { applyImport, markImportsDirty } from './imports.js';
 import { removeMagnet } from '../core/magnets.js';
@@ -14,9 +14,7 @@ import { pickAt, setPick } from './picking.js';
 import { exportHalf, exportLigand, exportLigands, exportReceptor } from './export.js';
 import { exportConfig, loadConfigFile } from './config.js';
 import { screenshot } from './screenshot.js';
-import { togglePlay } from './play.js';
 import { viewDir, resetView } from '../scene/renderer.js';
-import { buildSkel } from '../scene/parts.js';
 import { loadImport } from '../scene/imports.js';
 import { loadBundle } from './loader.js';
 export function initUI() {
@@ -31,12 +29,10 @@ export function initUI() {
   rng('r-lscl', (v) => { sel().scale = v; });
   rng('r-rec-op', (v) => { S.recOpacity = v; });
   rng('r-lig-op', (v) => { S.ligOpacity = v; });
-  rng('r-stick', (v) => { S.stick = v; buildSkel(); });
   rng('r-az', (v) => { S.split.on = true; S.split.az = v; });
   rng('r-el', (v) => { S.split.on = true; S.split.el = v; });
   rng('r-off', (v) => { S.split.on = true; S.split.off = v; });
   rng('r-exp', (v) => { S.split.on = true; S.split.explode = v; });
-  rng('r-trav', (v) => { S.split.on = true; S.split.travel = v; });
   rng('r-md', (v) => { S.magD = v; });
   rng('r-mh', (v) => { S.magH = v; });
   rng('r-hd', (v) => { S.holeDepth = v; });
@@ -44,7 +40,6 @@ export function initUI() {
   chk('c-holes', (v) => { S.holes = v; });
   chk('c-facedown', (v) => { S.faceDown = v; });
   chk('c-rec', (v) => { S.showRec = v; });
-  chk('c-skel', (v) => { S.showSkel = v; });
   chk('c-cav', (v) => { S.showCav = v; });
   chk('c-mag', (v) => { S.showMag = v; });
   chk('c-color', (v) => { S.showColor = v; });
@@ -82,14 +77,7 @@ export function initUI() {
     const b = e.target.closest('button');
     if (!b) return;
     const p = b.dataset.p;
-    if (p === 'auto') {
-      const r = searchSplit();
-      if (!r) { flash('没找到合适的切面'); return; }
-      setSplitNormal(V3(r.nx, r.ny, r.nz));
-      S.split.off = 0; S.split.anchor = null; S.split.on = true;
-      const other = r.blocked ? '，另有 ' + r.blocked + ' 个配体装不进' : '';
-      flash(r.feasible ? '已找到可无碰撞装入的切面（A 半占 ' + num(r.frac * 100, 0) + '%' + other + '）' : '没有完全无碰撞的方向，已取最接近的一个' + other);
-    } else if (p === 'flip') {
+    if (p === 'flip') {
       // reverse the normal: the same plane seen from the other side, A and B swap
       S.split.az = S.split.az > 0 ? S.split.az - 180 : S.split.az + 180; S.split.el = -S.split.el; S.split.off = -S.split.off;
     } else {
@@ -99,7 +87,6 @@ export function initUI() {
     }
     refresh();
   });
-  on('b-play', 'click', togglePlay);
   on('b-look', 'click', () => { if (!META) return; viewDir(splitN(), REC.radius / Math.sin(camera.fov * DEG / 2) * 1.12); });
   on('b-pick-plane', 'click', () => setPick('plane'));
   on('b-pick-surf', 'click', () => setPick('surface'));
@@ -132,10 +119,10 @@ export function initUI() {
     const v = b.dataset.view, dist = REC.radius / Math.sin(camera.fov * DEG / 2) * 1.12;
     $$('#views button').forEach((x) => x.classList.toggle('on', x === b && v !== 'reset'));
     if (v === 'asm') {
-      S.split.on = false; S.split.explode = 0; S.split.travel = 0; S.split.showA = S.split.showB = true; S.showRec = true;
+      S.split.on = false; S.split.explode = 0; S.split.showA = S.split.showB = true; S.showRec = true;
       if (S.recOpacity > 0.9) S.recOpacity = 0.38;
     } else if (v === 'a' || v === 'b') {
-      S.split.on = true; S.split.explode = 0; S.split.travel = 0; S.showRec = true;
+      S.split.on = true; S.split.explode = 0; S.showRec = true;
       S.split.showA = v === 'a'; S.split.showB = v === 'b';
       if (S.recOpacity < 0.9) S.recOpacity = 1;
       viewDir(v === 'a' ? splitN() : splitN().negate(), dist);
