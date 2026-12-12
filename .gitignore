@@ -10,4 +10,10 @@ docs/
 *.stl
 *.wrl
 *.json
+!package.json
+!package-lock.json
 .env
+node_modules/
+__pycache__/
+.pytest_cache/
+*.pyc

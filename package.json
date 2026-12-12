@@ -1,0 +1,26 @@
+{
+  "name": "assembly-gauge",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "配体–受体装配检具：3D 打印前的配合、拆分与磁铁位点检查",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "e2e": "node tools/e2e.mjs",
+    "e2e:multi": "node tools/build.mjs --blob tests/fixtures/multiligand.blob --out .build/multiligand.html && node tools/e2e.mjs assembly-viewer.html .build/multiligand.html",
+    "e2e:server": "node tools/e2e-server.mjs assembly-viewer.html out/model-data.blob tests/fixtures/multiligand.blob",
+    "e2e:live": "node tools/e2e-live.mjs",
+    "test": "node tools/e2e.mjs",
+    "lint": "eslint web/src"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "esbuild": "0.28.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "puppeteer-core": "26.1.0"
+  }
+}

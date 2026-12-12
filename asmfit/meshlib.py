@@ -1,5 +1,4 @@
 """Small numpy-only mesh helpers for the 3D-print assembly viewer."""
-import re
 import struct
 import numpy as np
 
@@ -12,34 +11,6 @@ def parse_surface(path):
     idx = np.fromstring(txt[k + 12:l].replace(',', ' '), sep=' ')
     tri = idx[idx >= 0].astype(np.int64).reshape(-1, 3)
     return pts, tri
-
-def parse_licorice(path):
-    """Parse PyMOL licorice VRML (Transform + Cylinder/Sphere) -> list of primitives."""
-    txt = open(path, 'r', encoding='utf-8', errors='replace').read()
-    out = []
-    for blk in txt.split('Transform {')[1:]:
-        m = re.search(r'translation\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)', blk)
-        if not m:
-            continue
-        c = np.array([float(m.group(k)) for k in (1, 2, 3)])
-        m = re.search(r'rotation\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)', blk)
-        axis = np.array([float(m.group(k)) for k in (1, 2, 3)]) if m else np.array([0.0, 1.0, 0.0])
-        ang = float(m.group(4)) if m else 0.0
-        axis = axis / max(np.linalg.norm(axis), 1e-12)
-        kind = 'sphere' if re.search(r'geometry\s+Sphere', blk) else 'cylinder'
-        rad = float(re.search(r'radius\s+([-\d.eE+]+)', blk).group(1))
-        hm = re.search(r'height\s+([-\d.eE+]+)', blk)
-        col = re.search(r'diffuseColor\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)', blk)
-        color = [float(col.group(k)) for k in (1, 2, 3)] if col else [0.8, 0.8, 0.8]
-        # VRML cylinders point along local +Y; rotate it by the axis-angle
-        y = np.array([0.0, 1.0, 0.0])
-        d = y * np.cos(ang) + np.cross(axis, y) * np.sin(ang) + axis * np.dot(axis, y) * (1 - np.cos(ang))
-        prim = {'type': kind, 'c': c, 'r': rad, 'color': color}
-        if kind == 'cylinder':
-            prim['h'] = float(hm.group(1)) if hm else 0.0
-            prim['axis'] = d / max(np.linalg.norm(d), 1e-12)
-        out.append(prim)
-    return out
 
 def weld(pts, tri):
     """Merge identical vertices; returns (unique verts, re-indexed triangles)."""

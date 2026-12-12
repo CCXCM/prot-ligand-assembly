@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asmfit"
+version = "0.3.0"
+description = "Prepare receptor / ligand assembly models for 3D printing and the assembly viewer."
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+asmfit = "asmfit.cli:main"
+
+[tool.setuptools]
+packages = ["asmfit"]

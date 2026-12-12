@@ -41,10 +41,11 @@ button, input, select { font: inherit; color: inherit; }
 }
 .brand { display: flex; align-items: center; gap: 11px; width: 248px; flex: none; }
 .brand svg { width: 26px; height: 26px; flex: none; }
+.brand > div { min-width: 0; flex: 1; }
 .brand h1 {
   margin: 0; font: 900 21px/1 var(--f-display); letter-spacing: .14em; color: var(--ink);
 }
-.brand p { margin: 3px 0 0; font-size: 11px; color: var(--ink-3); letter-spacing: .04em; white-space: nowrap; }
+.brand p { margin: 3px 0 0; font-size: 11px; color: var(--ink-3); letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .viewset { display: flex; align-items: center; gap: 4px; flex: 1; }
 .viewset .sep { width: 1px; height: 18px; background: var(--line-2); margin: 0 8px; }
 .actions { display: flex; gap: 6px; }
@@ -83,6 +84,20 @@ button:disabled { opacity: .4; cursor: default; }
 .hint b { color: var(--ink-2); font-weight: 600; }
 .hint[data-s=warn] { color: var(--amber); }
 .hint[data-s=ok] { color: var(--ok); }
+
+/* server-mode import form */
+.server-head { margin: 0 0 9px; font-weight: 600; font-size: 12px; letter-spacing: .04em; color: var(--ink-2); }
+.server-import .row > label { width: 70px; }
+.server-import input[type=file],
+.server-import input[type=text] { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 2px; padding: 3px 6px; font: inherit; font-size: 11.5px; color: var(--ink); }
+.server-import input[type=file] { color: var(--ink-2); cursor: pointer; }
+.server-import input[type=text]::placeholder { color: var(--ink-3); }
+.server-import input[type=file]::file-selector-button { margin-right: 6px; padding: 1px 7px; border: 1px solid var(--line-2); border-radius: 2px; background: var(--panel-3); color: var(--ink-2); font: inherit; cursor: pointer; }
+.server-import input[type=file]::file-selector-button:hover { border-color: var(--amber); color: var(--amber); }
+.server-status { white-space: pre-line; min-height: 1.6em; }
+.server-status[data-s=busy] { color: var(--amber); }
+.server-status[data-s=ok] { color: var(--ok); }
+.server-status[data-s=err] { color: var(--bad); }
 
 /* part rows */
 .part { padding: 9px 0 10px; border-bottom: 1px dashed var(--line); }
@@ -144,7 +159,7 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .legend .ticks { display: flex; justify-content: space-between; margin-top: 4px; font: 400 10px/1 var(--f-mono); color: var(--ink-3); }
 
 /* verdicts + tabs */
-.verdicts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); flex: none; }
+.verdicts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); flex: none; }
 .verdict { background: var(--panel); padding: 8px 10px 9px; border-top: 2px solid var(--line-2); min-width: 0; }
 .verdict .k { display: block; font-size: 10.5px; color: var(--ink-3); letter-spacing: .16em; }
 .verdict .v { display: block; margin-top: 3px; font: 600 12.5px/1.2 var(--f-mono); letter-spacing: -.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -219,6 +234,8 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .fatal[hidden] { display: none; }
 .fatal b { display: block; margin-bottom: 8px; font-size: 16px; }
 .fatal code { font: 12px var(--f-mono); color: var(--amber); }
+.fatal.info { color: var(--ink-2); }
+.fatal.info b { color: var(--amber); }
 
 /* ---------- status bar ---------- */
 .statusbar {
@@ -232,3 +249,16 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .statusbar .cell i { font-style: normal; color: var(--ink-3); font-family: var(--f-body); letter-spacing: .08em; }
 .statusbar .cell[data-s=ok] b { color: var(--ok); } .statusbar .cell[data-s=warn] b { color: var(--amber); } .statusbar .cell[data-s=bad] b { color: var(--bad); }
 .statusbar .grow { flex: 1; border-right: 0; justify-content: flex-end; color: var(--ink-3); }
+
+/* ligand list, ligand table, ligand rows of the server form */
+.lig-row { cursor: pointer; }
+.lig-row .part-head { margin: 0 -6px; padding: 2px 6px; border-radius: 2px; }
+.lig-row.sel .part-head { background: rgba(255, 178, 36, .08); box-shadow: inset 2px 0 0 var(--amber); }
+.lig-row:hover .name { color: var(--amber); }
+.lig-table { margin-top: 10px; }
+.lig-table tr[data-k] { cursor: pointer; }
+.lig-table tr.sel td { background: rgba(255, 178, 36, .07); }
+.lig-table td[data-s=ok] { color: var(--ok); } .lig-table td[data-s=warn] { color: var(--amber); } .lig-table td[data-s=bad] { color: var(--bad); }
+.lig-form { padding: 8px 0 9px; margin-top: 8px; border-top: 1px dashed var(--line); }
+.lig-form .row + .row { margin-top: 5px; }
+.lig-form-foot { justify-content: flex-end; }
