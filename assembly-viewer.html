@@ -5548,35 +5548,40 @@ void main() {
       const side = S.pick === 'postA' ? 'A' : 'B';
       if (!S.post.on) { flash('先启用“立柱与底座”'); return; }
       if (!S.split.on) { flash('先在“拆分”页启用拆分'); return; }
-      const hr = S.showRec ? march(o, dir, 'rec') : null;
-      if (!hr) return;
-      const p = hr.p, n = splitN(), d = splitD();
-      const s = p.x * n.x + p.y * n.y + p.z * n.z - d;
-      if (side === 'A' ? s > 0 : s < 0) { flash('点到的是另一半，请在 ' + side + ' 半上点选'); return; }
+      const n = splitN(), d = splitD();
       const prev = S.post.pos[side];
-      // a post stands in a dent of the lower skin: snap to the nearest local low
-      const spots = postFlatSpots(side);
+      const spots = postSites(side).filter((s) => s.clear && s.room >= 1);
+      const rc = $('#gl').getBoundingClientRect();
       let best = null;
+      // clicking a marker (or next to one) takes that spot outright
       for (const sp of spots) {
-        const dd = Math.hypot(sp.x - p.x, sp.y - p.y);
-        if (dd <= aa(12) && (!best || dd < best.dd)) best = { sp, dd };
+        const v = V3(sp.x, sp.y, sp.mouth).project(camera);
+        const dd = Math.hypot(rc.left + (v.x * 0.5 + 0.5) * rc.width - ev.clientX, rc.top + (-v.y * 0.5 + 0.5) * rc.height - ev.clientY);
+        if (dd <= 28 && (!best || dd < best.dd)) best = { sp, dd, marker: true };
+      }
+      if (!best) {                                   // otherwise the usable dent nearest to the clicked surface
+        const hr = S.showRec ? march(o, dir, 'rec') : null;
+        if (!hr) return;
+        const p = hr.p, s = p.x * n.x + p.y * n.y + p.z * n.z - d;
+        if (side === 'A' ? s > 0 : s < 0) { flash('点到的是另一半，请在 ' + side + ' 半上点选（蓝点 = 可用位置）'); return; }
+        for (const sp of spots) {
+          const dd = Math.hypot(sp.x - p.x, sp.y - p.y);
+          if (dd <= aa(20) && (!best || dd < best.dd)) best = { sp, dd, marker: false };
+        }
       }
       if (!best) {
-        flash(side + ' 半附近没有可用的凹底（该半共有 ' + spots.length + ' 处凹底，请换个地方）');
+        flash(side + ' 半这里没有可用的凹底（该半共有 ' + spots.length + ' 处可用位置，见蓝点）');
         return;
       }
-      S.post.pos[side] = { x: best.sp.x, y: best.sp.y, z: best.sp.z };
-      const anchor = postAnchor(side);
-      const holeR = aa(S.post.dia / 2) + aa(S.post.gap);
-      const top = postColumnTop(side, best.sp.x, best.sp.y, holeR);
-      const room = top === null ? -1 : (top - (anchor.pole.z + anchor.rise)) * S.scale;
-      if (room < S.post.depth) {
+      S.post.pos[side] = { x: best.sp.x, y: best.sp.y, z: best.sp.low };
+      const rim = postPlan().rim;
+      if (rim < 1) {
         S.post.pos[side] = prev;
-        flash('这个位置上方只剩 ' + num(Math.max(0, room), 1) + ' mm，放不下 ' + num(S.post.depth, 1) + ' mm 深的孔');
+        flash('这个位置离另一根立柱太远，立柱会超出底板边缘（余量 ' + num(Math.max(0, rim), 1) + ' mm），请加大底座直径或换个位置');
         return;
       }
       setPick(null);
-      flash(side + ' 半立柱位置已设定' + (best.dd * S.scale > 0.5 ? '（吸附到最近的凹底，水平偏移 ' + num(best.dd * S.scale, 1) + ' mm）' : '') + '，该半共有 ' + spots.length + ' 处凹底');
+      flash(side + ' 半立柱位置已设定' + (best.marker || best.dd * S.scale <= 0.5 ? '' : '（吸附到最近的可用凹底，水平偏移 ' + num(best.dd * S.scale, 1) + ' mm）') + '，该半共有 ' + spots.length + ' 处可用位置');
     } else if (S.pick === 'surface') {
       const hr = S.showRec ? march(o, dir, 'rec') : null, hl = S.showLig ? march(o, dir, 'lig') : null;
       const hit = hr && hl ? (hr.t < hl.t ? hr : hl) : hr || hl;
@@ -5604,8 +5609,10 @@ void main() {
     tag.hidden = !S.pick;
     tag.textContent = S.pick === 'plane' ? '点选模式：在切面上放置磁铁对（Esc 取消）'
       : S.pick === 'surface' ? '点选模式：在受体 / 配体表面嵌入磁铁（Esc 取消）'
-      : S.pick === 'postA' ? '点选模式：在 A 半表面点选立柱位置（Esc 取消）'
-      : S.pick === 'postB' ? '点选模式：在 B 半表面点选立柱位置（Esc 取消）' : '';
+      : S.pick === 'postA' ? '点选模式：在 A 半表面点选立柱位置（蓝点 = 可用位置，Esc 取消）'
+      : S.pick === 'postB' ? '点选模式：在 B 半表面点选立柱位置（蓝点 = 可用位置，Esc 取消）' : '';
+    updatePostPreview();
+    requestRender();
   }
   // ------------------------------------------------------------------ UI helpers
   let flashTimer = 0;
@@ -5719,7 +5726,7 @@ void main() {
     const el = $('#post-hint');
     if (!el) return;
     if (!S.post.on) {
-      el.innerHTML = '一块<b>底板</b>带<b>两个立柱</b>，立柱分别插进 A 半、B 半外表面钻出的盲孔，底面平躺在床面上。立柱位置默认取各半的最低点，也可以用「拾取 A / B 柱位置」在模型表面手动点选。';
+      el.innerHTML = '一块<b>底板</b>带<b>两个立柱</b>，立柱分别插进 A 半、B 半外表面钻出的盲孔，底面平躺在床面上。立柱位置默认自动排布（两柱沿切面法向对称、高度接近、互不穿入另一半），也可以用「拾取 A / B 柱位置」手动点选。';
       el.dataset.s = '';
       return;
     }
@@ -5728,10 +5735,16 @@ void main() {
     const flTxt = (fl, side) => fl === null ? '' : (fl < 0
       ? side + ' 孔底还剩 <b>' + num(-fl * S.scale, 2) + ' mm</b> 余料'
       : '<b>' + side + ' 孔已穿出蛋白 ' + num(-fl * S.scale, 2) + ' mm</b>，请减小插入深度');
-    el.innerHTML = '一块<b>底板</b>带<b>两个立柱</b>，立柱分别插进 A 半、B 半外表面最低点钻出的 <b>⌀' + num(S.post.dia + 2 * S.post.gap, 2) + ' mm</b> 盲孔（深 ' + num(S.post.depth, 1) + ' mm，从孔口表面往下算），平顶落在孔底上。' +
-      '立柱位置：A ' + (S.post.pos.A ? '<b>手动指定</b>' : '自动（该半最低点）') + '，B ' + (S.post.pos.B ? '<b>手动指定</b>' : '自动（该半最低点）') + '，可用「拾取 A / B 柱位置」在模型表面点选。' +
-      '底板 ⌀' + num(S.post.baseDia, 1) + ' × ' + num(S.post.baseThk, 1) + ' mm，底面平躺在床面（导出时 z=0）；立柱高 A ' + num(plan.posts.A.len * S.scale, 1) + ' mm / B ' + num(plan.posts.B.len * S.scale, 1) + ' mm。' +
-      flTxt(flA, 'A') + '；' + flTxt(flB, 'B') + '。' +
+    const autoTxt = plan.auto && !S.post.pos.A && !S.post.pos.B
+      ? '自动排布：两柱沿切面法向对称（夹角 ' + num(Math.acos(Math.min(1, plan.auto.align)) * 180 / Math.PI, 0) + '°，间距 ' + num(plan.auto.L, 1) + ' mm），均不穿入另一半'
+      : '立柱位置：A ' + (S.post.pos.A ? '<b>手动指定</b>' : '自动') + '，B ' + (S.post.pos.B ? '<b>手动指定</b>' : '自动') + '（可用「拾取 A / B 柱位置」在模型表面点选）';
+    const rimTxt = plan.rim < 1 ? '<b>立柱超出底板边缘（余量 ' + num(Math.max(0, plan.rim), 1) + ' mm），请加大底座直径。</b>' : '';
+    const over = [['A', postOverhead('A', plan.posts.A.anchor)], ['B', postOverhead('B', plan.posts.B.anchor)]].filter((x) => x[1] > 0);
+    const overTxt = over.length ? over.map((x) => x[0] + ' 柱上方有另一半悬空（净距 ' + num(x[1], 1) + ' mm，不接触）').join('，') + '，加大底座直径可自动避开。' : '';
+    el.innerHTML = '一块<b>底板</b>带<b>两个立柱</b>，立柱分别插进 A 半、B 半外表面的 <b>⌀' + num(S.post.dia + 2 * S.post.gap, 2) + ' mm</b> 盲孔（深 ' + num(S.post.depth, 1) + ' mm，从孔口表面往下算），平顶落在孔底上。' +
+      autoTxt + '。' +
+      '底板 ⌀' + num(S.post.baseDia, 1) + ' × ' + num(S.post.baseThk, 1) + ' mm，底面平躺在床面（导出时 z=0），立柱外缘距底板边 ' + num(plan.rim, 1) + ' mm；立柱高 A ' + num(plan.posts.A.len * S.scale, 1) + ' mm / B ' + num(plan.posts.B.len * S.scale, 1) + ' mm。' +
+      flTxt(flA, 'A') + '；' + flTxt(flB, 'B') + '。' + overTxt + rimTxt +
       '导出时底板与两个半体用同一坐标系（Z 向上），此时“切面朝下”不生效。';
     el.dataset.s = flA === null ? '' : (flA < 0 && flB < 0 ? 'ok' : 'warn');
   }
@@ -5851,45 +5864,94 @@ void main() {
     e1.normalize();
     return { u: dir.clone(), e1, e2: new T.Vector3().crossVectors(dir, e1) };
   }
-  // The post enters a half at its lowest point, or at a hand picked spot. The skin climbs
-  // around that spot, so we also record the rise: the bore reaches the requested depth below the
-  // skin around the hole mouth.
-  function postAnchor(side) {
-    const n = splitN(), d = splitD();
-    const xyz = REC.geo.attributes.position.array;
-    const holeR = aa(S.post.dia / 2) + aa(S.post.gap);
-    const pick = S.post.pos && S.post.pos[side];
-    let bx = 0, by = 0, bz = Infinity;
-    if (pick) {                                     // the lowest skin under the picked spot
-      for (let i = 0; i < xyz.length; i += 3) {
-        const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
-        if (side === 'A' ? s > 0 : s < 0) continue;
-        const dx = xyz[i] - pick.x, dy = xyz[i + 1] - pick.y;
-        if (dx * dx + dy * dy > holeR * holeR) continue;
-        if (xyz[i + 2] < bz) { bz = xyz[i + 2]; bx = pick.x; by = pick.y; }
-      }
-      if (!isFinite(bz)) { bx = pick.x; by = pick.y; bz = pick.z; }
-    } else {                                        // the lowest point of the half
-      for (let i = 0; i < xyz.length; i += 3) {
-        const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
-        if (side === 'A' ? s > 0 : s < 0) continue;            // this vertex belongs to the other half
-        if (xyz[i + 2] < bz) { bz = xyz[i + 2]; bx = xyz[i]; by = xyz[i + 1]; }
-      }
-      if (!isFinite(bz)) { bx = 0; by = 0; bz = 0; }
+  // The skin of one half under a vertical post: the lowest point inside the bore footprint, the
+  // lowest point of the rim around it and the top of the material column. The bore floor sits
+  // `depth` below the rim, so the post seats on a flat bottom with the rim around it.
+  function postSite(side, x, y) {
+    const g = postGrid(side);
+    const holeR = aa(S.post.dia / 2) + aa(S.post.gap), cell = aa(1), R = Math.ceil(holeR * 1.4 / cell);
+    const a0 = Math.floor(x / cell), b0 = Math.floor(y / cell);
+    let low = Infinity, rim = Infinity, top = -Infinity;
+    for (let i = a0 - R; i <= a0 + R; i++) for (let j = b0 - R; j <= b0 + R; j++) {
+      const q = g.get(i + ',' + j);
+      if (!q) continue;
+      const rr = Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - y);
+      if (rr <= holeR) { if (q.min < low) low = q.min; if (q.max > top) top = q.max; }
+      else if (rr <= holeR * 1.4) { if (q.min < rim) rim = q.min; }
     }
-    let sz = Infinity;
-    for (let i = 0; i < xyz.length; i += 3) {
-      const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
-      if (side === 'A' ? s > 0 : s < 0) continue;
-      const dx = xyz[i] - bx, dy = xyz[i + 1] - by;
-      if (dx * dx + dy * dy < holeR * holeR) continue;        // inside the hole footprint
-      if (xyz[i + 2] < sz) sz = xyz[i + 2];
+    if (!isFinite(low)) return null;
+    const mouth = Math.max(isFinite(rim) ? rim : low, low);
+    return { x, y, low, mouth, rise: mouth - low, top, floor: mouth + aa(S.post.depth) };
+  }
+  // Every spot where a post can stand in this half: a local low of the lower skin with enough
+  // material above the bore floor and no material of the other half in the way of the post.
+  function postSites(side) {
+    const g = postGrid(side), other = postGrid(side === 'A' ? 'B' : 'A');
+    const holeR = aa(S.post.dia / 2) + aa(S.post.gap), cell = aa(1), R = Math.ceil(holeR * 1.4 / cell);
+    const out = [];
+    for (const [k] of g) {
+      const a = k.split(',').map(Number);
+      const x = (a[0] + 0.5) * cell, y = (a[1] + 0.5) * cell;
+      const s = postSite(side, x, y);
+      if (!s) continue;
+      let nb = Infinity, oLo = Infinity, oHi = -Infinity;
+      for (let i = a[0] - R; i <= a[0] + R; i++) for (let j = a[1] - R; j <= a[1] + R; j++) {
+        if (Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - y) > holeR) continue;
+        const q = g.get(i + ',' + j);
+        if (q && !(i === a[0] && j === a[1]) && q.min < nb) nb = q.min;
+        const o = other.get(i + ',' + j);
+        if (o) { if (o.min < oLo) oLo = o.min; if (o.max > oHi) oHi = o.max; }
+      }
+      if (!isFinite(nb) || nb <= s.low + 1e-9) continue;              // not a local low
+      s.room = (s.top - s.floor) * S.scale;                           // material above the bore floor, mm
+      s.clear = !(isFinite(oLo) && oLo < s.floor && oHi > s.low);     // the other half is not in the way
+      s.over = isFinite(oLo) && oHi > s.floor;                        // the other half hangs above the post
+      out.push(s);
     }
-    const rise = isFinite(sz) ? Math.max(0, sz - bz) : 0;    // the skin height at the hole mouth
-    return { pole: V3(bx, by, bz), rise, picked: !!pick, out: POST_AXIS.clone().negate(), inward: POST_AXIS.clone() };
+    return out;
+  }
+  // The default arrangement: one post per half, mirrored across the cut, at similar heights and
+  // well inside the plate. Scored over every usable spot of both halves.
+  function postAutoPair() {
+    const n = splitN(), l = Math.hypot(n.x, n.y) || 1, nx = n.x / l, ny = n.y / l, k = S.scale;
+    const baseR = aa(S.post.baseDia / 2), postR = aa(S.post.dia / 2);
+    const A = postSites('A').filter((s) => s.clear && s.room >= 1);
+    const B = postSites('B').filter((s) => s.clear && s.room >= 1);
+    let best = null;
+    for (const a of A) for (const b of B) {
+      const vx = b.x - a.x, vy = b.y - a.y, L = Math.hypot(vx, vy) * k;         // post spacing, mm
+      if (L < 2 * postR * k + 3) continue;                                      // the posts would touch
+      const align = (vx * nx + vy * ny) / (L / k);
+      if (align <= 0) continue;                                                  // B has to sit on the +n side
+      if (baseR * k - L / 2 - postR * k < 3) continue;                           // keep a rim around both posts
+      const top = Math.min(postLowestUnder((a.x + b.x) / 2, (a.y + b.y) / 2, baseR), a.low, b.low);
+      const la = (a.floor - top) * k, lb = (b.floor - top) * k;
+      if (la <= 0 || lb <= 0) continue;
+      const cost = 0.35 * Math.abs(a.floor - b.floor) * k + 2 * (1 - align) + 0.03 * L + 0.05 * Math.max(la, lb) + (a.over ? 0.5 : 0) + (b.over ? 0.5 : 0);
+      if (!best || cost < best.cost) best = { a, b, cost, align, L };
+    }
+    return best;
+  }
+  let postGridCache = { key: '', A: null, B: null }, postAutoCache = { key: '', val: null }, postPlanCache = { key: '', val: null };
+  function postParamKey(withPos) {
+    const p = S.post, n = splitN();
+    const k = [p.dia, p.depth, p.gap, p.baseDia, p.baseThk, S.scale, n.x.toFixed(4), n.y.toFixed(4), n.z.toFixed(4), splitD().toFixed(3)].join('|');
+    if (!withPos) return k;
+    const pos = (s) => (s ? s.x.toFixed(2) + ',' + s.y.toFixed(2) : '');
+    return k + '|' + pos(p.pos.A) + '|' + pos(p.pos.B);
+  }
+  function postAuto() {
+    const key = postParamKey(false);
+    if (postAutoCache.key !== key) postAutoCache = { key, val: postAutoPair() };
+    return postAutoCache.val;
   }
   // a coarse grid of the skin of one half: cell -> {min, max}
   function postGrid(side) {
+    const n = splitN(), key = [n.x.toFixed(4), n.y.toFixed(4), n.z.toFixed(4), splitD().toFixed(3), S.scale].join('|');
+    if (postGridCache.key !== key) postGridCache = { key, A: buildPostGrid('A'), B: buildPostGrid('B') };
+    return postGridCache[side];
+  }
+  function buildPostGrid(side) {
     const n = splitN(), d = splitD();
     const xyz = REC.geo.attributes.position.array, cell = aa(1);
     const g = new Map();
@@ -5903,42 +5965,18 @@ void main() {
     }
     return g;
   }
-  // The spots where a post can stand: a local low of the lower skin, so the bore starts below
-  // the surface and the post drops into a dent instead of hanging on a slope.
-  function postFlatSpots(side) {
-    const g = postGrid(side);
+  // clearance between the top of a post and the other half hanging above it, mm (0 = nothing above)
+  function postOverhead(side, anchor) {
+    const other = postGrid(side === 'A' ? 'B' : 'A');
     const holeR = aa(S.post.dia / 2) + aa(S.post.gap), cell = aa(1), R = Math.ceil(holeR / cell);
-    const out = [];
-    for (const [k, e] of g) {
-      const a = k.split(',').map(Number);
-      const cx = (a[0] + 0.5) * cell, cy = (a[1] + 0.5) * cell;
-      let low = Infinity, neighbour = Infinity;
-      for (let i = a[0] - R; i <= a[0] + R; i++) for (let j = a[1] - R; j <= a[1] + R; j++) {
-        const q = g.get(i + ',' + j);
-        if (!q) continue;
-        if (Math.hypot((i + 0.5) * cell - cx, (j + 0.5) * cell - cy) > holeR) continue;
-        if (q.min < low) low = q.min;
-        if (!(i === a[0] && j === a[1]) && q.min < neighbour) neighbour = q.min;
-      }
-      if (!isFinite(low) || !isFinite(neighbour)) continue;
-      if (neighbour <= low + 1e-9) continue;                 // not a local low
-      out.push({ x: cx, y: cy, z: low });
+    const a0 = Math.floor(anchor.pole.x / cell), b0 = Math.floor(anchor.pole.y / cell);
+    let lo = Infinity;
+    for (let i = a0 - R; i <= a0 + R; i++) for (let j = b0 - R; j <= b0 + R; j++) {
+      if (Math.hypot((i + 0.5) * cell - anchor.pole.x, (j + 0.5) * cell - anchor.pole.y) > holeR) continue;
+      const o = other.get(i + ',' + j);
+      if (o && o.min < lo) lo = o.min;
     }
-    return out;
-  }
-  // the top of the material column at (x,y): how much room a bore has there
-  function postColumnTop(side, x, y, r) {
-    const n = splitN(), d = splitD();
-    const xyz = REC.geo.attributes.position.array, r2 = r * r;
-    let top = -Infinity;
-    for (let i = 0; i < xyz.length; i += 3) {
-      const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
-      if (side === 'A' ? s > 0 : s < 0) continue;
-      const dx = xyz[i] - x, dy = xyz[i + 1] - y;
-      if (dx * dx + dy * dy > r2) continue;
-      if (xyz[i + 2] > top) top = xyz[i + 2];
-    }
-    return isFinite(top) ? top : null;
+    return isFinite(lo) && lo > anchor.floor ? (lo - anchor.floor) * S.scale : 0;
   }
   // the lowest skin (of either half) under a disc of radius r around (x,y)
   function postLowestUnder(x, y, r) {
@@ -5951,21 +5989,51 @@ void main() {
     }
     return isFinite(z) ? z : 0;
   }
+  function postAnchorOf(s, picked) {
+    return { pole: V3(s.x, s.y, s.low), rise: s.rise, mouth: s.mouth, floor: s.floor, picked: !!picked,
+      out: POST_AXIS.clone().negate(), inward: POST_AXIS.clone() };
+  }
+  // the lowest point of a half, used when no arrangement fits
+  function postLowestSite(side) {
+    const n = splitN(), d = splitD(), xyz = REC.geo.attributes.position.array;
+    let bx = 0, by = 0, bz = Infinity;
+    for (let i = 0; i < xyz.length; i += 3) {
+      const s = xyz[i] * n.x + xyz[i + 1] * n.y + xyz[i + 2] * n.z - d;
+      if (side === 'A' ? s > 0 : s < 0) continue;
+      if (xyz[i + 2] < bz) { bz = xyz[i + 2]; bx = xyz[i]; by = xyz[i + 1]; }
+    }
+    if (!isFinite(bz)) { bx = 0; by = 0; bz = 0; }
+    return postSite(side, bx, by) || { x: bx, y: by, low: bz, mouth: bz, rise: 0, top: bz, floor: bz + aa(S.post.depth) };
+  }
+  // the post of one half: a hand picked spot, else the automatic arrangement, else the lowest point
+  function postAnchor(side) {
+    const pick = S.post.pos && S.post.pos[side];
+    if (pick) { const s = postSite(side, pick.x, pick.y); if (s) return postAnchorOf(s, true); }
+    const auto = postAuto();
+    if (auto) return postAnchorOf(side === 'A' ? auto.a : auto.b, false);
+    return postAnchorOf(postLowestSite(side), false);
+  }
   // The shared plan: one plate with two posts. The plate top sits as high as the skin under its
   // footprint allows, so the plate never touches the model.
   function postPlan() {
+    const key = postParamKey(true);
+    if (postPlanCache.key === key && postPlanCache.val) return postPlanCache.val;
     const A = postAnchor('A'), B = postAnchor('B');
-    const C = new T.Vector3((A.pole.x + B.pole.x) / 2, (A.pole.y + B.pole.y) / 2, 0);
     const baseR = aa(S.post.baseDia / 2), postR = aa(S.post.dia / 2), depth = aa(S.post.depth);
-    const top = postLowestUnder(C.x, C.y, baseR);
+    const C = new T.Vector3((A.pole.x + B.pole.x) / 2, (A.pole.y + B.pole.y) / 2, 0);
+    const top = Math.min(postLowestUnder(C.x, C.y, baseR), A.pole.z, B.pole.z);
     const bottom = top - aa(S.post.baseThk);
     const posts = {};
     for (const side of ['A', 'B']) {
       const a = side === 'A' ? A : B;
-      const floor = a.pole.z + a.rise + depth;                // the flat bottom of the bore
-      posts[side] = { anchor: a, floor, len: floor - top };
+      posts[side] = { anchor: a, floor: a.floor, len: a.floor - top };
     }
-    return { A, B, C, baseR, postR, depth, top, bottom, posts };
+    const spread = Math.hypot(B.pole.x - A.pole.x, B.pole.y - A.pole.y) * S.scale;
+    const plan = { A, B, C, baseR, postR, depth, top, bottom, posts, spread,
+      rim: baseR * S.scale - spread / 2 - postR * S.scale,       // plate margin outside the posts, mm
+      auto: postAuto() };
+    postPlanCache = { key, val: plan };
+    return plan;
   }
   // the export frame with posts: the model keeps its own orientation and +Z stays up
   function postFrame() {
@@ -6153,9 +6221,11 @@ void main() {
   function initPostAssets() {
     POST.mat = new T.MeshStandardMaterial({ color: 0xffb224, roughness: 0.45, metalness: 0.15, transparent: true, opacity: 0.42, side: T.DoubleSide });
     POST.ringMat = new T.MeshBasicMaterial({ color: 0xffb224, transparent: true, opacity: 0.85, depthTest: false, side: T.DoubleSide });
+    POST.markMat = new T.MeshBasicMaterial({ color: 0x39d0ff, transparent: true, opacity: 0.95, depthTest: false });
   }
   function clearPostPreview() {
     if (POST.base) { scene.remove(POST.base.mesh); POST.base.mesh.geometry.dispose(); POST.base = null; }
+    if (POST.marks) { for (const m of POST.marks) { scene.remove(m); m.geometry.dispose(); } POST.marks = null; }
     for (const k of ['A', 'B']) {
       if (!POST[k]) continue;
       scene.remove(POST[k].ring); POST[k].ring.geometry.dispose();
@@ -6273,11 +6343,24 @@ void main() {
     for (const side of ['A', 'B']) {
       const a = plan.posts[side].anchor;
       const ring = new T.Mesh(new T.RingGeometry(plan.postR, plan.postR + aa(S.post.gap) + aa(0.4), 48), POST.ringMat);
-      ring.position.copy(a.pole).addScaledVector(a.out, aa(0.3));
+      ring.position.set(a.pole.x, a.pole.y, plan.top);                   // the foot of the post on the plate
       ring.quaternion.setFromUnitVectors(AX.Z, a.inward);
       ring.renderOrder = 41;
       scene.add(ring);
       POST[side] = { ring };
+    }
+    // while picking, show every spot of that half where a post actually fits
+    const ps = S.pick === 'postA' ? 'A' : S.pick === 'postB' ? 'B' : null;
+    if (ps) {
+      POST.marks = [];
+      for (const s of postSites(ps)) {
+        if (!s.clear || s.room < 1) continue;
+        const m = new T.Mesh(new T.SphereGeometry(aa(0.7), 12, 8), POST.markMat);
+        m.position.set(s.x, s.y, s.mouth);
+        m.renderOrder = 42;
+        scene.add(m);
+        POST.marks.push(m);
+      }
     }
   }
   // Half geometry with the matching bore, in the export frame of the merged base.
@@ -7044,7 +7127,7 @@ void main() {
     on('b-post', 'click', () => exportBase());
     on('b-pick-post-a', 'click', () => { if (!S.post.on) { flash('先启用“立柱与底座”'); return; } setPick('postA'); });
     on('b-pick-post-b', 'click', () => { if (!S.post.on) { flash('先启用“立柱与底座”'); return; } setPick('postB'); });
-    on('b-post-auto', 'click', () => { S.post.pos.A = null; S.post.pos.B = null; refresh(); flash('立柱位置已恢复自动（各半最低点）'); });
+    on('b-post-auto', 'click', () => { S.post.pos.A = null; S.post.pos.B = null; refresh(); flash('立柱位置已恢复自动排布'); });
 
     on('s-nozzle', 'change', (e) => { S.nozzle = parseFloat(e.target.value); refresh(); });
 
@@ -7111,7 +7194,7 @@ void main() {
     resize();
     resetView();
     refresh();
-    window.__asm = { S, stats, META, REC, LIG, SDFR, SDFL, splitN, splitD, refresh, searchSplit, addPlanePair, addMagnet, setPick, solveFit, march, visibleRec, camera, raycaster, buildHalf, drillPostHole, buildBasePart, postAnchor, postPlan, postFrame, postFlatSpots, postColumnTop, buildHalfExport, exportBase, ready: true };
+    window.__asm = { S, stats, META, REC, LIG, SDFR, SDFL, splitN, splitD, refresh, searchSplit, addPlanePair, addMagnet, setPick, solveFit, march, visibleRec, camera, raycaster, buildHalf, drillPostHole, buildBasePart, postAnchor, postPlan, postFrame, postSite, postSites, postAutoPair, buildHalfExport, exportBase, ready: true };
   }
 
   boot().catch((err) => {
