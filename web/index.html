@@ -59,6 +59,8 @@
           <div class="btnrow"><button id="b-add-lig" type="button">添加配体</button></div>
           <div class="row"><label for="s-units">单位</label><select id="s-units"><option value="auto">自动</option><option value="angstrom">Å</option><option value="mm">mm</option></select></div>
           <div class="btnrow"><button id="b-server-prepare" type="submit">生成并载入</button></div>
+          <div class="btnrow" id="blob-save" hidden><button id="b-blob-save" type="button">保存模型数据 (.blob)</button></div>
+          <p class="hint" id="blob-save-hint" hidden></p>
           <p class="hint server-status" id="server-status" role="status" aria-live="polite"></p>
         </form>
       </div>

@@ -1,6 +1,7 @@
 // Server mode: upload a receptor and one or more ligands, ask the local server to prepare a bundle, then
 // load it through the normal loadBundle() path. Only initialised when window.__ASM_SERVER__ is set.
 import { $, flash } from './dom.js';
+import { hooks } from '../core/ctx.js';
 import { loadBundle } from './loader.js';
 
 const STATUS = {
@@ -58,6 +59,46 @@ async function fetchBlob(url) {
 function nameOrNull(value) {
   const text = String(value || '').trim();
   return text ? text : null;
+}
+
+// The prepared bundle can be saved: the server keeps it under a URL with an attachment filename.
+let saved = null;
+
+function sizeText(bytes) {
+  if (typeof bytes !== 'number' || !isFinite(bytes) || bytes <= 0) return '';
+  return bytes >= 1e6 ? (bytes / 1e6).toFixed(2) + ' MB' : Math.max(1, Math.round(bytes / 1000)) + ' KB';
+}
+
+function rememberBlob(data) {
+  const filename = typeof data.filename === 'string' && data.filename ? data.filename : 'model-data.blob';
+  saved = { url: data.blob, filename };
+  const row = $('#blob-save'), hint = $('#blob-save-hint'), button = $('#b-blob-save');
+  if (!row || !hint || !button) return;
+  button.dataset.url = data.blob;
+  button.dataset.filename = filename;
+  row.hidden = false;
+  hint.hidden = false;
+  hint.textContent = filename + (sizeText(data.size) ? ' · ' + sizeText(data.size) : '');
+}
+
+// Hidden again whenever another model is loaded, so the button always matches what is on screen.
+function forgetBlob() {
+  saved = null;
+  const row = $('#blob-save'), hint = $('#blob-save-hint'), button = $('#b-blob-save');
+  if (row) row.hidden = true;
+  if (hint) { hint.hidden = true; hint.textContent = ''; }
+  if (button) { delete button.dataset.url; delete button.dataset.filename; }
+}
+
+function saveBlob() {
+  if (!saved) return;
+  const link = document.createElement('a');
+  link.href = saved.url;
+  link.download = saved.filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  flash('已保存 ' + saved.filename);
 }
 
 function renumber() {
@@ -125,6 +166,7 @@ async function prepare(ev) {
     const loose = ligs.filter((l, k) => placed[k] && placed[k].alignment_found === false).map((l) => l.name);
     if (loose.length) text += '\n受体文件中没有找到' + loose.join('、') + '的拷贝，按原坐标放置，请用“配体位姿”滑块调整';
     setStatus(text, 'ok');
+    rememberBlob(data);
   } catch (err) {
     console.warn(err);
     fail(err && err.message ? err.message : String(err));
@@ -142,6 +184,9 @@ export function initServerImport() {
   $('#b-blob').hidden = true;
   $('#blob-import').hidden = true;
   block.hidden = false;
+  const reset = hooks.sessionReset;
+  hooks.sessionReset = () => { reset(); forgetBlob(); };
+  $('#b-blob-save').addEventListener('click', saveBlob);
   addLigandRow();
   $('#b-add-lig').addEventListener('click', addLigandRow);
   $('#lig-rows').addEventListener('click', (e) => {

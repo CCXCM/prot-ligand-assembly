@@ -15,7 +15,7 @@ import pytest
 
 from asmfit.bundle import read_bundle
 from asmfit.meshlib import write_stl
-from asmfit.server import create_server
+from asmfit.server import _blob_filename, create_server
 from conftest import icosphere
 
 MARKER = '<script>window.__ASM_SERVER__ = true;</script>'
@@ -92,6 +92,17 @@ def assert_part_summary(part, name):
     assert isinstance(part['nTris'], int) and not isinstance(part['nTris'], bool)
     assert isinstance(part['size'], list) and len(part['size']) == 3
     assert all(isinstance(value, float) for value in part['size'])
+
+
+def test_blob_filename_is_header_safe():
+    assert _blob_filename('6W63') == 'model-data-6W63.blob'
+    assert _blob_filename('DHFR / MTX') == 'model-data-DHFR_MTX.blob'
+    assert _blob_filename('中文受体') == 'model-data.blob'
+    assert _blob_filename('') == 'model-data.blob'
+    assert _blob_filename(None) == 'model-data.blob'
+    long = _blob_filename('x' * 400)
+    assert len(long) <= 120 and long.startswith('model-data-x') and long.endswith('.blob')
+    assert '\n' not in long and '"' not in long
 
 
 def test_health(server):
@@ -192,6 +203,9 @@ def test_prepare_returns_summary_and_blob(server, meshes, tmp_path):
     status, headers, blob = call(server, 'GET', payload['blob'])
     assert status == 200
     assert headers['Content-Type'] == 'application/octet-stream'
+    assert headers['Content-Disposition'] == 'attachment; filename="model-data-6W63.blob"'
+    assert payload['filename'] == 'model-data-6W63.blob'
+    assert payload['size'] == len(blob)
     bundle = read_bundle(blob)
     assert bundle.meta['receptor']['name'] == '6W63'
     assert bundle.meta['ligand']['name'] == 'X77'
@@ -233,6 +247,7 @@ def test_prepare_with_ligands_array(server, meshes, tmp_path):
     assert [entry['name'] for entry in summary['ligands']] == ['A', 'B']
     assert [entry['role'] for entry in summary['ligands']] == ['drug', 'cofactor']
     assert summary['ligand']['name'] == 'A'
+    assert payload['filename'] == 'model-data-REC.blob'
     assert 'licorice' not in summary
     assert all('licorice' not in item for item in summary['ligands'])
     for entry in summary['ligands']:

@@ -59,6 +59,18 @@ def _default_part_name(record: dict) -> str | None:
     return stem or None
 
 
+def _blob_filename(receptor_name: str) -> str:
+    """Suggested download name for a prepared bundle.
+
+    The receptor name is part of the name when it is plain ASCII (DHFR -> model-data-DHFR.blob);
+    anything else falls back to model-data.blob.  The result is safe to put in a header verbatim.
+    """
+    stem = re.sub(r'[^A-Za-z0-9._-]+', '_', str(receptor_name or '')).strip('._-')
+    prefix, suffix = 'model-data-', '.blob'
+    stem = stem[:_SAFE_NAME_MAX - len(prefix) - len(suffix)].rstrip('._-')
+    return f'{prefix}{stem}{suffix}' if stem else 'model-data' + suffix
+
+
 def _part_summary(part: dict) -> dict:
     return {
         'name': str(part.get('name', '')),
@@ -111,6 +123,7 @@ class _State:
         self.lock = threading.Lock()
         self.uploads: dict[str, dict] = {}
         self.blobs: dict[str, bytes] = {}
+        self.blob_names: dict[str, str] = {}
 
 
 def _cleanup_temp(directory: str) -> None:
@@ -215,11 +228,14 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send(self, status: int, body: bytes, content_type: str,
+              extra_headers: dict | None = None) -> None:
         self._log_request(status)
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         if self.command != 'HEAD' and body:
             self.wfile.write(body)
@@ -286,10 +302,14 @@ class _Handler(BaseHTTPRequestHandler):
         state = self.server.state
         with state.lock:
             data = state.blobs.get(blob_id)
+            name = state.blob_names.get(blob_id, 'model-data.blob')
         if data is None:
             self._send_json(404, {'ok': False, 'error': 'unknown blob'})
             return
-        self._send(200, data, 'application/octet-stream')
+        # The viewer fetches the same URL to load the model; the attachment name only matters when a
+        # browser saves it.
+        self._send(200, data, 'application/octet-stream',
+                   {'Content-Disposition': f'attachment; filename="{name}"'})
 
     # -- POST -----------------------------------------------------------
     def _handle_post(self, path: str, query: dict) -> None:
@@ -441,15 +461,19 @@ class _Handler(BaseHTTPRequestHandler):
             fail(str(exc).strip() or type(exc).__name__)
             return
 
+        filename = _blob_filename(summary['receptor']['name'])
         while True:
             blob_id = secrets.token_hex(8)
             with state.lock:
                 if blob_id not in state.blobs and blob_id not in state.uploads:
                     state.blobs[blob_id] = blob
+                    state.blob_names[blob_id] = filename
                     break
         self._send_json(200, {
             'ok': True,
             'blob': f'/api/blob/{blob_id}',
+            'filename': filename,
+            'size': len(blob),
             'summary': summary,
         })
 

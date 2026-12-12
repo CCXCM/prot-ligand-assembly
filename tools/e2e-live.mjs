@@ -3,14 +3,16 @@
 //   node tools/e2e-live.mjs [path/to/assembly-viewer.html] [--multi RECEPTOR LIGAND1 LIGAND2]
 //
 // Starts `python3 -m asmfit serve`, uploads receptor and ligand meshes extracted from
-// tests/fixtures/6w63-x77.blob, waits for the model to load and checks what the viewer shows.
-// With --multi it also uploads a real complex with two ligands through a two-row form.
+// tests/fixtures/6w63-x77.blob, waits for the model to load, saves the prepared bundle through the
+// form and checks what the viewer shows. With --multi it also uploads a real complex with two ligands
+// through a two-row form.
 // Needs python3 with numpy and scipy; takes about a minute (the receptor distance field is the slow part).
 import puppeteer from 'puppeteer-core';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,9 +23,26 @@ if (multiAt >= 0) args.splice(multiAt);
 const html = path.resolve(args[0] || path.join(root, 'assembly-viewer.html'));
 const port = 8700 + Math.floor(Math.random() * 200);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-live-'));
+const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-live-dl-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 const check = (name, ok, detail = '') => { if (!ok) failed++; console.log((ok ? 'ok   ' : 'FAIL ') + name + (detail ? '  [' + detail + ']' : '')); };
+
+function readBundleMeta(file) {
+  const raw = zlib.gunzipSync(fs.readFileSync(file));
+  if (raw.toString('latin1', 0, 4) !== 'ASM1') throw new Error('not an ASM1 bundle');
+  const jsonLen = raw.readUInt32LE(4);
+  return JSON.parse(raw.subarray(8, 8 + jsonLen).toString());
+}
+
+async function waitFiles(re, count) {
+  for (let t = 0; t < 300; t++) {
+    const files = fs.readdirSync(dl).filter((x) => re.test(x) && !x.endsWith('.crdownload'));
+    if (files.length >= count) { await sleep(300); return files.sort(); }
+    await sleep(100);
+  }
+  throw new Error('download timed out: ' + re);
+}
 
 const extract = `
 import sys
@@ -48,6 +67,8 @@ const browser = await puppeteer.launch({
   executablePath: process.env.CHROMIUM || '/usr/bin/chromium', headless: 'new',
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
 });
+const cdp = await browser.target().createCDPSession();
+await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
 try {
   for (let t = 0; t < 200 && !out.includes('listening'); t++) await sleep(100);
   if (!out.includes('listening')) throw new Error('server did not start: ' + out);
@@ -81,6 +102,18 @@ try {
   check('meshes are the uploaded ones', m.verts[0] === 74153 && m.verts[1] === 2453, m.verts.join('/'));
   check('no ligand copy in the receptor file: ligand kept at file coordinates, viewer says so', m.found === false && m.hint && m.status.includes('没有找到'), 'found=' + m.found);
   check('fit numbers match the embedded model', Math.abs(m.minClear + 0.6793) < 0.01, m.minClear.toFixed(4));
+
+  // the prepared bundle can be saved through the form (server sends the attachment name)
+  const save = await page.evaluate(() => {
+    const row = document.getElementById('blob-save'), hint = document.getElementById('blob-save-hint'), button = document.getElementById('b-blob-save');
+    return { hidden: row.hidden, hint: hint.hidden ? '' : hint.textContent, url: button.dataset.url || '' };
+  });
+  check('the prepared bundle can be saved', !save.hidden && save.hint.startsWith('model-data-6W63.blob') && /KB|MB/.test(save.hint) && save.url.startsWith('/api/blob/'), save.hint);
+  await page.click('#b-blob-save');
+  const saved = await waitFiles(/^model-data-6W63\.blob$/, 1);
+  const savedMeta = readBundleMeta(path.join(dl, saved[0]));
+  check('the saved file is the prepared bundle', savedMeta.receptor.name === '6W63' && savedMeta.ligand.name === 'X77', savedMeta.receptor.name + ' / ' + savedMeta.ligand.name);
+  fs.renameSync(path.join(dl, saved[0]), path.join(dl, 'single.blob'));
   check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 
   // ---- a real complex with two ligands (--multi) ---------------------------------------
@@ -113,6 +146,8 @@ try {
     check('two ligands: upload, prepare and load finish', st2.includes('已载入'), st2.slice(0, 80));
     check('two ligands: names and roles from the form', two.names.join() === stems.join() && two.roles.join() === '配体,辅因子' && two.rows === 2, two.names.join('/') + ' ' + two.roles.join('/'));
     check('two ligands: each keeps its own clearance and the status names both', two.clear.length === 2 && two.clear.every((v) => typeof v === 'number') && two.status.includes(stems[0]) && two.status.includes(stems[1]), two.clear.map((v) => v.toFixed(3)).join(' / '));
+    const save2 = await p2.evaluate(() => ({ hidden: document.getElementById('blob-save').hidden, hint: document.getElementById('blob-save-hint').textContent }));
+    check('two ligands: the bundle can be saved', !save2.hidden && save2.hint.startsWith('model-data-DHFR.blob'), save2.hint);
     check('two ligands: no console errors', errors2.length === 0, errors2.slice(0, 3).join(' | '));
   }
 } catch (err) {
@@ -123,6 +158,7 @@ try {
   srv.kill('SIGINT');
   await sleep(500);
   fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(dl, { recursive: true, force: true });
 }
 console.log(failed ? failed + ' check(s) failed' : 'all checks passed');
 process.exit(failed ? 1 : 0);

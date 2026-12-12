@@ -73,6 +73,11 @@ function sealBundle(meta, binary) {
   return zlib.gzipSync(Buffer.concat([prefix, metaPadded, binary]));
 }
 
+function blobFilename(receptorName) {
+  const stem = String(receptorName || '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+|[._-]+$/g, '').slice(0, 96);
+  return stem ? 'model-data-' + stem + '.blob' : 'model-data.blob';
+}
+
 export async function startMockServer({ port = 0, htmlPath, blobPath }) {
   const html = await fs.readFile(htmlPath, 'utf8');
   if (!html.includes('</body>')) throw new Error(htmlPath + ' has no </body>');
@@ -167,11 +172,14 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
         if (meta.ligand) out.ligand = Object.assign({}, meta.ligand, { name: ligs[0].name });
         if (Array.isArray(meta.ligands)) out.ligands = meta.ligands.map((p, k) => (ligs[k] ? Object.assign({}, p, { name: ligs[k].name, role: ligs[k].role || p.role || '' }) : p));
         const served = base ? sealBundle(out, base.binary) : blobBytes;
+        const filename = blobFilename(receptorName);
         const blobId = crypto.randomBytes(8).toString('hex');
-        prepared.set(blobId, served);
+        prepared.set(blobId, { data: served, filename });
         sendJson(res, 200, {
           ok: true,
           blob: '/api/blob/' + blobId,
+          filename,
+          size: served.length,
           summary: {
             receptor: {
               name: receptorName,
@@ -199,17 +207,18 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
       }
 
       if (req.method === 'GET' && pathname.startsWith('/api/blob/')) {
-        const bytes = prepared.get(pathname.slice('/api/blob/'.length));
-        if (!bytes) {
+        const record = prepared.get(pathname.slice('/api/blob/'.length));
+        if (!record) {
           sendJson(res, 404, { ok: false, error: 'blob 不存在' });
           return;
         }
         res.writeHead(200, {
           'Content-Type': 'application/octet-stream',
-          'Content-Length': bytes.length,
+          'Content-Length': record.data.length,
           'Cache-Control': 'no-store',
+          'Content-Disposition': 'attachment; filename="' + record.filename + '"',
         });
-        res.end(bytes);
+        res.end(record.data);
         return;
       }
 
