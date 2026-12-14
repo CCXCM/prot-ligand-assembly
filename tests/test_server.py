@@ -1,6 +1,7 @@
 """Tests for the local HTTP server and its prepare API."""
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import shutil
@@ -13,9 +14,11 @@ from pathlib import Path
 
 import pytest
 
+import asmfit
 from asmfit.bundle import read_bundle
-from asmfit.meshlib import write_stl
-from asmfit.server import _blob_filename, create_server
+from asmfit.geometry.mesh import write_stl
+from asmfit.server import (DEFAULT_HTML, _Handler, _blob_filename, create_server,
+                           serve)
 from conftest import icosphere
 
 MARKER = '<script>window.__ASM_SERVER__ = true;</script>'
@@ -92,6 +95,18 @@ def assert_part_summary(part, name):
     assert isinstance(part['nTris'], int) and not isinstance(part['nTris'], bool)
     assert isinstance(part['size'], list) and len(part['size']) == 3
     assert all(isinstance(value, float) for value in part['size'])
+
+
+def test_version_and_default_html_paths():
+    assert asmfit.__version__ == '0.4.0'
+    assert _Handler.server_version == f'asmfit/{asmfit.__version__}'
+    assert DEFAULT_HTML == 'dist/assembly-viewer.html'
+    assert inspect.signature(create_server).parameters['html'].default == DEFAULT_HTML
+    assert inspect.signature(serve).parameters['html'].default == DEFAULT_HTML
+    pyproject = (Path(__file__).resolve().parent.parent / 'pyproject.toml').read_text(
+        encoding='utf-8')
+    match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+    assert match is not None and match.group(1) == asmfit.__version__
 
 
 def test_blob_filename_is_header_safe():
@@ -207,10 +222,12 @@ def test_prepare_returns_summary_and_blob(server, meshes, tmp_path):
     assert payload['filename'] == 'model-data-6W63.blob'
     assert payload['size'] == len(blob)
     bundle = read_bundle(blob)
-    assert bundle.meta['receptor']['name'] == '6W63'
-    assert bundle.meta['ligand']['name'] == 'X77'
-    assert bundle.meta['format'] == 'asm1'
+    assert bundle.meta['model']['receptor']['name'] == '6W63'
+    assert bundle.meta['model']['ligands'][0]['name'] == 'X77'
+    assert bundle.meta['format'] == 'asm2'
+    assert bundle.meta['version'] == 2
     assert 'licorice' not in bundle.meta
+    assert 'ligand' not in bundle.meta
 
 
 def test_prepare_with_ligands_array(server, meshes, tmp_path):
@@ -261,11 +278,14 @@ def test_prepare_with_ligands_array(server, meshes, tmp_path):
     assert status == 200
     assert headers['Content-Type'] == 'application/octet-stream'
     meta = read_bundle(blob).meta
-    assert [entry['name'] for entry in meta['ligands']] == ['A', 'B']
-    assert [entry['role'] for entry in meta['ligands']] == ['drug', 'cofactor']
-    assert meta['ligand']['name'] == 'A'
+    assert meta['format'] == 'asm2'
+    ligands = meta['model']['ligands']
+    assert [entry['name'] for entry in ligands] == ['A', 'B']
+    assert [entry['role'] for entry in ligands] == ['drug', 'cofactor']
+    assert ligands[0]['name'] == 'A'
     assert 'licorice' not in meta
-    assert all('licorice' not in entry for entry in meta['ligands'])
+    assert 'ligand' not in meta
+    assert all('licorice' not in entry for entry in ligands)
 
 
 def test_prepare_unknown_upload_id_is_ok_false(server, meshes):
@@ -375,7 +395,8 @@ def test_missing_html_returns_503(html_file):
         assert headers['Content-Type'] == 'application/json; charset=utf-8'
         payload = json.loads(body)
         assert payload['ok'] is False
-        assert 'tools/build.mjs' in payload['error']
+        assert 'npm run build' in payload['error']
+        assert str(missing) in payload['error']
 
 
 def test_one_log_line_per_request(html_file, meshes):

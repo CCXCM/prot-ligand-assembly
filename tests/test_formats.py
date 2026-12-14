@@ -6,8 +6,8 @@ import struct
 import numpy as np
 import pytest
 
-from asmfit import formats
-from asmfit import meshlib as ml
+from asmfit.geometry import formats
+from asmfit.geometry import mesh as ml
 
 
 def write_binary_stl(path, vertices, faces):

@@ -2,8 +2,8 @@
 
 Standard-library HTTP server (http.server) used by `python -m asmfit serve`.
 It serves the built single-file viewer with window.__ASM_SERVER__ injected,
-accepts receptor / ligand uploads, runs asmfit.prepare.prepare and returns the
-resulting ASM1 bundle.  Legacy licorice fields are accepted and ignored.
+accepts receptor / ligand uploads, runs asmfit.pipeline.prepare.prepare and
+returns the resulting ASM2 bundle.  Legacy licorice fields are accepted and ignored.
 
 Uploads are capped at 256 MB, stored under a private temporary directory and
 removed when the server exits (explicitly and via atexit).
@@ -21,9 +21,11 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import bundle as bundle_module
-from .prepare import prepare
+from . import __version__
+from .bundle import read_bundle
+from .pipeline.prepare import prepare
 
+DEFAULT_HTML = 'dist/assembly-viewer.html'
 MAX_UPLOAD = 256 * 1024 * 1024
 MAX_JSON_BODY = 1024 * 1024
 ID_PATTERN = re.compile(r'^[0-9a-f]{16}$')
@@ -71,45 +73,60 @@ def _blob_filename(receptor_name: str) -> str:
     return f'{prefix}{stem}{suffix}' if stem else 'model-data' + suffix
 
 
+def _geometry_of(part: dict) -> dict:
+    geometry = part.get('geometry')
+    return geometry if isinstance(geometry, dict) else part
+
+
 def _part_summary(part: dict) -> dict:
+    geometry = _geometry_of(part)
     return {
         'name': str(part.get('name', '')),
-        'nVerts': int(part['nVerts']),
-        'nTris': int(part['nTris']),
-        'size': [float(value) for value in part['size']],
+        'nVerts': int(geometry['nVerts']),
+        'nTris': int(geometry['nTris']),
+        'size': [float(value) for value in geometry['size']],
     }
 
 
 def _ligand_summary(part: dict, alignment: dict, fit: dict, role: str) -> dict:
+    geometry = _geometry_of(part)
     return {
         'name': str(part.get('name', '')),
         'role': str(role or ''),
-        'nVerts': int(part['nVerts']),
-        'nTris': int(part['nTris']),
-        'size': [float(value) for value in part['size']],
-        'alignment_found': bool(alignment['found']),
-        'min_clearance': float(fit['ligand_min_clearance']),
+        'nVerts': int(geometry['nVerts']),
+        'nTris': int(geometry['nTris']),
+        'size': [float(value) for value in geometry['size']],
+        'alignment_found': bool((alignment or {}).get('found')),
+        'min_clearance': float((fit or {})['ligand_min_clearance']),
     }
 
 
 def _summary(meta: dict, roles=None) -> dict:
-    parts = meta.get('ligands')
-    if parts:
-        entries = [{'part': part, 'alignment': part['alignment'], 'fit': part['fit'],
-                    'role': part.get('role', '')} for part in parts]
-    else:
-        entries = [{'part': meta['ligand'], 'alignment': meta['alignment'],
-                    'fit': meta['fit'],
-                    'role': (roles[0] if roles else '') or ''}]
+    model = meta.get('model') or {}
+    analysis = meta.get('analysis') or {}
+    parts = model.get('ligands') or []
+    alignments = analysis.get('alignments') or []
+    fits = analysis.get('fits') or []
+    entries = []
+    for index, part in enumerate(parts):
+        role = part.get('role') or ''
+        if not role and roles and index < len(roles):
+            role = roles[index] or ''
+        alignment = alignments[index] if index < len(alignments) else {}
+        fit = fits[index] if index < len(fits) else {}
+        entries.append({'part': part, 'alignment': alignment,
+                        'fit': fit, 'role': role})
+    if not entries:
+        raise ValueError('bundle metadata has no ligands')
     ligands = [_ligand_summary(entry['part'], entry['alignment'], entry['fit'],
                                entry['role']) for entry in entries]
     first = entries[0]
     return {
-        'receptor': _part_summary(meta['receptor']),
+        'receptor': _part_summary(model.get('receptor') or {}),
         'ligand': _part_summary(first['part']),
-        'alignment_found': bool(first['alignment']['found']),
-        'min_clearance': float(first['fit']['ligand_min_clearance']),
-        'split_presets': int(len(meta.get('split_presets') or [])),
+        'alignment_found': bool((first['alignment'] or {}).get('found')),
+        'min_clearance': float((first['fit'] or {})['ligand_min_clearance']),
+        'split_presets': int(len(analysis.get('split_presets') or [])),
         'ligands': ligands,
     }
 
@@ -140,7 +157,7 @@ class _Server(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = 'asmfit/0.3.0'
+    server_version = f'asmfit/{__version__}'
     sys_version = ''
     protocol_version = 'HTTP/1.0'
 
@@ -282,7 +299,7 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             self._send_json(503, {
                 'ok': False,
-                'error': (f'{state.html} not found; run "node tools/build.mjs" '
+                'error': (f'{state.html} not found; run "npm run build" '
                           'to build the viewer first'),
             })
             return
@@ -456,7 +473,7 @@ class _Handler(BaseHTTPRequestHandler):
                 receptor_name=receptor_name,
                 ligand_names=ligand_names, ligand_roles=ligand_roles,
                 units=units, h=h, clearance=clearance)
-            summary = _summary(bundle_module.read_bundle(blob).meta, ligand_roles)
+            summary = _summary(read_bundle(blob).meta, ligand_roles)
         except Exception as exc:
             fail(str(exc).strip() or type(exc).__name__)
             return
@@ -479,7 +496,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def create_server(host: str = '127.0.0.1', port: int = 8765,
-                  html: str = 'assembly-viewer.html', log=print,
+                  html: str = DEFAULT_HTML, log=print,
                   max_upload: int | None = None) -> _Server:
     """Create (but do not start) the HTTP server; useful for tests and serve()."""
     try:
@@ -501,7 +518,7 @@ def create_server(host: str = '127.0.0.1', port: int = 8765,
 
 
 def serve(host: str = '127.0.0.1', port: int = 8765,
-          html: str = 'assembly-viewer.html', log=print) -> None:
+          html: str = DEFAULT_HTML, log=print) -> None:
     """Serve until interrupted, then remove the temporary upload directory."""
     server = create_server(host, port, html, log)
     state = server.state

@@ -21,10 +21,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 from conftest import icosphere, part_mesh, rotation_matrix  # noqa: E402
-from asmfit import meshlib as ml  # noqa: E402
-from asmfit.bundle import read_bundle  # noqa: E402
-from asmfit.meshlib import write_stl  # noqa: E402
-from asmfit.prepare import prepare  # noqa: E402
+from asmfit import prepare, read_bundle  # noqa: E402
+from asmfit.analysis.sdf import decode_sdf  # noqa: E402
+from asmfit.geometry.mesh import write_stl  # noqa: E402
 
 FIXTURE = ROOT / 'tests' / 'fixtures' / '6w63-x77.blob'
 OUTPUT = ROOT / 'tests' / 'fixtures' / 'multiligand.blob'
@@ -39,12 +38,12 @@ def find_surface_site(bundle, x77_centroid, radius=SPHERE_RADIUS):
     the X77 centroid.
     """
     meta = bundle.meta
-    sdf = meta['sdf']['receptor']
+    sdf = meta['analysis']['sdf']['receptor']
     origin = np.asarray(sdf['origin'], dtype=np.float64)
     h = float(sdf['h'])
     dims = tuple(int(dim) for dim in sdf['dims'])
     encoded = bundle.sections[sdf['section']]
-    distance = ml.decode_sdf(encoded, range_=float(sdf['range'])).reshape(dims)
+    distance = decode_sdf(encoded, range_=float(sdf['range'])).reshape(dims)
     indices = np.argwhere((distance >= radius + 0.5) & (distance <= 4.0))
     if not len(indices):
         raise RuntimeError('no surface site satisfies the placement constraints')
@@ -98,17 +97,23 @@ def main():
             units='angstrom', h=0.5)
 
     OUTPUT.write_bytes(blob)
-    meta = read_bundle(blob).meta
+    bundle = read_bundle(blob)
+    meta = bundle.meta
+    model = meta['model']
+    analysis = meta['analysis']
     print(f'wrote {OUTPUT} ({len(blob) / 1e6:.2f} MB)')
     print(f'surface site {site.round(3).tolist()}  SDF distance {clearance:.2f} A')
-    for index, entry in enumerate(meta['ligands']):
+    for index, entry in enumerate(model['ligands']):
+        geometry = entry['geometry']
+        alignment = analysis['alignments'][index]
+        fit = analysis['fits'][index]
         print(f"ligand {index}: name={entry['name']!r} role={entry['role']!r} "
-              f"verts={entry['nVerts']} centroid={np.round(entry['centroid'], 3).tolist()} "
-              f"min_clearance={entry['fit']['ligand_min_clearance']:.3f} "
-              f"found={entry['alignment']['found']} "
-              f"rmsd={entry['alignment']['rmsd']:.2e}")
+              f"verts={geometry['nVerts']} centroid={np.round(geometry['centroid'], 3).tolist()} "
+              f"min_clearance={fit['ligand_min_clearance']:.3f} "
+              f"found={alignment['found']} "
+              f"rmsd={alignment['rmsd']:.2e}")
     print('split presets:')
-    for index, preset in enumerate(meta['split_presets'], 1):
+    for index, preset in enumerate(analysis['split_presets'], 1):
         print(f"  {index}: worst={preset['worst']:.3f} feasible={preset['feasible']} "
               f"cut={preset['cut']} blocked={preset['blocked']} "
               f"worst_all={preset['worst_all']:.3f}")

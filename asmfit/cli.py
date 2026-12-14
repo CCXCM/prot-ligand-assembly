@@ -7,9 +7,9 @@ import time
 from pathlib import Path
 
 from .bundle import read_bundle
-from .prepare import prepare
+from .pipeline.prepare import prepare
 from .report import ligand_entries
-from .server import serve
+from .server import DEFAULT_HTML, serve
 
 
 def _fmt(values, digits: int = 2) -> str:
@@ -24,7 +24,7 @@ def _build_parser() -> argparse.ArgumentParser:
     commands.required = True
 
     prep = commands.add_parser(
-        'prepare', help='build an ASM1 bundle from a receptor and one or more ligand meshes')
+        'prepare', help='build an ASM2 bundle from a receptor and one or more ligand meshes')
     prep.add_argument('receptor', help='receptor mesh (.wrl, .stl, .obj or .ply)')
     prep.add_argument('ligands', nargs='+', metavar='LIGAND',
                       help='one or more ligand meshes (.wrl, .stl, .obj or .ply)')
@@ -44,7 +44,7 @@ def _build_parser() -> argparse.ArgumentParser:
     prep.add_argument('--clearance', type=float, default=0.2,
                       help='target fit clearance in angstrom (default 0.2)')
 
-    insp = commands.add_parser('inspect', help='summarise an ASM1 bundle')
+    insp = commands.add_parser('inspect', help='summarise an ASM1 or ASM2 bundle')
     insp.add_argument('blob', help='bundle file (model-data.blob)')
 
     serving = commands.add_parser(
@@ -53,8 +53,8 @@ def _build_parser() -> argparse.ArgumentParser:
                          help='interface to bind (default 127.0.0.1)')
     serving.add_argument('--port', type=int, default=8765,
                          help='port to listen on (default 8765; 0 picks a free port)')
-    serving.add_argument('--html', default='assembly-viewer.html',
-                         help='built viewer HTML file (default assembly-viewer.html)')
+    serving.add_argument('--html', default=DEFAULT_HTML,
+                         help=f'built viewer HTML file (default {DEFAULT_HTML})')
     return parser
 
 
@@ -94,17 +94,29 @@ def _print_part(label: str, part: dict) -> None:
           f"bbox=[{_fmt(lo, 3)}] .. [{_fmt(hi, 3)}]")
 
 
+def _part_view(part: dict) -> dict:
+    if isinstance(part.get('geometry'), dict):
+        view = dict(part['geometry'])
+        view['name'] = part.get('name') or ''
+        return view
+    return part
+
+
 def _run_inspect(args) -> int:
     bundle = read_bundle(Path(args.blob).read_bytes())
     meta = bundle.meta
+    model = meta.get('model') or {}
+    analysis = meta.get('analysis') or {}
     print(f"bundle: {args.blob}")
     print(f"format: {meta.get('format')}  units: {meta.get('units')}")
     print('parts:')
-    for key in ('receptor', 'cavity'):
-        part = meta.get(key)
-        if part:
-            _print_part(key, part)
-    for index, part in enumerate(meta.get('extra') or [], 1):
+    receptor = model.get('receptor')
+    if receptor:
+        _print_part('receptor', _part_view(receptor))
+    cavity = model.get('cavity')
+    if cavity:
+        _print_part('cavity', _part_view(cavity))
+    for index, part in enumerate(analysis.get('extra') or [], 1):
         _print_part(f'extra {index}', part)
 
     entries = ligand_entries(meta)
@@ -122,22 +134,23 @@ def _run_inspect(args) -> int:
                   f"rmsd={alignment['rmsd']:.2e} t=[{_fmt(alignment['t'], 3)}]")
         else:
             print('      alignment: found=False (coordinates unchanged)')
-        print(f"      fit: min={fit['ligand_min_clearance']:.4f} p5={fit['ligand_p5']:.4f} "
-              f"median={fit['ligand_median']:.4f} "
-              f"interference={fit['interference_area_frac']:.4f} "
-              f"tight={fit['tight_area_frac_0.5']:.4f} "
-              f"buried={fit['buried_area_frac_2.0']:.4f} "
-              f"pocket={fit['pocket_verts']} "
-              f"suggest_scale={fit['suggest_ligand_scale']:.4f} "
-              f"suggest_offset={fit['suggest_pocket_offset']:.4f}")
+        if fit:
+            print(f"      fit: min={fit['ligand_min_clearance']:.4f} p5={fit['ligand_p5']:.4f} "
+                  f"median={fit['ligand_median']:.4f} "
+                  f"interference={fit['interference_area_frac']:.4f} "
+                  f"tight={fit['tight_area_frac_0.5']:.4f} "
+                  f"buried={fit['buried_area_frac_2.0']:.4f} "
+                  f"pocket={fit['pocket_verts']} "
+                  f"suggest_scale={fit['suggest_ligand_scale']:.4f} "
+                  f"suggest_offset={fit['suggest_pocket_offset']:.4f}")
 
-    presets = meta.get('split_presets') or []
+    presets = analysis.get('split_presets') or []
     print(f'split presets ({len(presets)}):')
     for index, preset in enumerate(presets, 1):
         line = (f"  {index}: n=({_fmt(preset['n'], 4)})  d={preset['d']:.4f}  "
                 f"worst={preset['worst']:.4f}  fracA={preset['fracA']:.4f}  "
                 f"feasible={bool(preset['feasible'])}")
-        if 'cut' in preset:
+        if len(entries) > 1 and 'cut' in preset:
             line += (f"  cut={preset['cut']}  blocked={preset['blocked']}  "
                      f"worst_all={preset['worst_all']:.4f}")
         print(line)

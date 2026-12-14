@@ -7,16 +7,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from asmfit import meshlib as ml
-from asmfit.bundle import read_bundle
-from asmfit.meshlib import write_stl
-from asmfit.prepare import (_fib_sphere, _make_sampler, _search_split_presets,
-                            _split_metrics, _split_score, prepare)
-from conftest import icosphere, part_mesh, rotation_matrix
+from asmfit import prepare, read_bundle
+from asmfit.analysis.sdf import decode_sdf
+from asmfit.analysis.split import (fib_sphere, inside_samples, make_sampler,
+                                   search_split_presets, split_metrics, split_score)
+from asmfit.geometry.mesh import write_stl
+from conftest import icosphere, part_geometry, part_mesh, rotation_matrix
 
 EXPECTED_CENTROID = np.array([3.042, 2.219, 18.928])
 MULTILIGAND_FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'multiligand.blob'
-LEGACY_LIGAND_KEYS = ('alignment', 'sdf', 'fit')
+LEGACY_TOP_KEYS = ('receptor', 'ligand', 'ligands', 'alignment', 'fit', 'sdf',
+                   'split_presets', 'extra')
 
 
 def export_part(bundle, name, path):
@@ -26,32 +27,46 @@ def export_part(bundle, name, path):
 
 
 def decode_part(bundle, part):
-    lo, hi = (np.asarray(bound, dtype=np.float64) for bound in part['bbox'])
-    quantised = bundle.sections[part['pos']].astype(np.float64)
+    geometry = part.get('geometry') if isinstance(part, dict) and 'geometry' in part else part
+    lo, hi = (np.asarray(bound, dtype=np.float64) for bound in geometry['bbox'])
+    quantised = bundle.sections[geometry['pos']].astype(np.float64)
     return quantised / 65535.0 * (hi - lo) + lo
-
-
-def legacy_view(entry):
-    view = {key: value for key, value in entry.items() if key not in LEGACY_LIGAND_KEYS}
-    view['pos'] = 'lig_pos'
-    view['idx'] = 'lig_idx'
-    return view
 
 
 def assert_no_licorice(meta):
     assert 'licorice' not in meta
-    assert 'licorice' not in meta.get('ligand', {})
-    for entry in meta.get('ligands') or []:
+    for key in LEGACY_TOP_KEYS:
+        assert key not in meta
+    assert 'licorice' not in meta.get('model', {})
+    for entry in meta.get('model', {}).get('ligands') or []:
         assert 'licorice' not in entry
 
 
 def assert_single_ligand_layout(meta, sections):
-    assert 'ligands' not in meta
-    assert set(meta) == {'format', 'units', 'sections', 'receptor', 'ligand', 'cavity',
-                         'extra', 'alignment', 'sdf', 'fit', 'split_presets'}
-    assert set(meta['split_presets'][0]) == {'n', 'd', 'worst', 'fracA', 'feasible'}
-    assert set(sections) == {'rec_pos', 'rec_idx', 'lig_pos', 'lig_idx',
-                             'sdf_rec', 'sdf_lig'}
+    assert set(meta) == {'format', 'version', 'units', 'sections', 'model', 'analysis'}
+    assert meta['format'] == 'asm2'
+    assert meta['version'] == 2
+    assert meta['units'] == 'angstrom'
+    model = meta['model']
+    assert set(model) == {'receptor', 'cavity', 'ligands'}
+    assert len(model['ligands']) == 1
+    ligand = model['ligands'][0]
+    assert set(ligand) == {'name', 'role', 'geometry'}
+    assert ligand['role'] == ''
+    geometry = ligand['geometry']
+    assert geometry['pos'] == 'lig0_pos'
+    assert geometry['idx'] == 'lig0_idx'
+    assert set(geometry['edges']) == {'open', 'nonManifold'}
+    analysis = meta['analysis']
+    assert set(analysis) == {'sdf', 'alignments', 'fits', 'split_presets', 'extra'}
+    for preset in analysis['split_presets']:
+        assert set(preset) == {'n', 'd', 'worst', 'fracA', 'feasible',
+                               'cut', 'blocked', 'worst_all'}
+    expected_sections = {'rec_pos', 'rec_idx', 'rec_sdf',
+                         'lig0_pos', 'lig0_idx', 'lig0_sdf'}
+    if model['cavity'] is not None:
+        expected_sections |= {'cav_pos', 'cav_idx'}
+    assert set(sections) == expected_sections
     assert_no_licorice(meta)
 
 
@@ -60,36 +75,34 @@ def multiligand_split_data():
     bundle = read_bundle(MULTILIGAND_FIXTURE.read_bytes())
     meta = bundle.meta
     infos = []
-    for entry in meta['ligands']:
+    for index, entry in enumerate(meta['model']['ligands']):
         V = decode_part(bundle, entry)
-        infos.append({'V': V, 'centroid': V.mean(0), 'fit': entry['fit']})
-    sdf = meta['sdf']['receptor']
+        infos.append({'V': V, 'centroid': V.mean(0),
+                      'fit': meta['analysis']['fits'][index]})
+    sdf = meta['analysis']['sdf']['receptor']
     encoded = bundle.sections[sdf['section']]
-    grid = ml.decode_sdf(encoded, range_=float(sdf['range'])).reshape(
+    grid = decode_sdf(encoded, range_=float(sdf['range'])).reshape(
         tuple(int(dim) for dim in sdf['dims']))
     lo = np.asarray(sdf['origin'], dtype=np.float64)
     h = float(sdf['h'])
     dims = np.asarray(sdf['dims'], dtype=int)
-    sample = _make_sampler(lo, h, dims, grid)
-    sub = np.stack(np.meshgrid(
-        *[lo[axis] + h * np.arange(0, dims[axis], 2) for axis in range(3)],
-        indexing='ij'), -1).reshape(-1, 3)
-    sub_in = sub[grid[::2, ::2, ::2].reshape(-1) < 0]
+    sample = make_sampler(lo, h, dims, grid)
+    sub_in = inside_samples(lo, h, dims, grid)
     return {'infos': infos, 'sample': sample, 'sub_in': sub_in,
-            'directions': _fib_sphere(800)}
+            'directions': fib_sphere(800)}
 
 
 @pytest.fixture(scope='module')
 def multiligand_search(multiligand_split_data):
     data = multiligand_split_data
-    presets, candidates = _search_split_presets(
+    presets, candidates = search_split_presets(
         data['infos'], data['sample'], data['sub_in'], data['directions'], fast=True)
     return {**data, 'presets': presets, 'candidates': candidates}
 
 
 def test_fast_split_selection_matches_brute_force(multiligand_search):
     data = multiligand_search
-    brute, _ = _search_split_presets(
+    brute, _ = search_split_presets(
         data['infos'], data['sample'], data['sub_in'], data['directions'], fast=False)
     assert data['presets'] == brute
 
@@ -112,23 +125,30 @@ def test_prepare_extracted_fixture_meshes(fixture_bundle, tmp_path):
     bundle = read_bundle(blob)
     meta = bundle.meta
     fixture_meta = fixture_bundle.meta
+    model = meta['model']
+    analysis = meta['analysis']
+    ligand_entry = model['ligands'][0]
+    ligand_geometry = part_geometry(ligand_entry)
 
-    assert meta['receptor']['nVerts'] == 74153
-    assert meta['receptor']['nTris'] == 148316
-    assert meta['ligand']['nVerts'] == 2453
-    assert meta['ligand']['nTris'] == 4902
-    assert meta['receptor']['name'] == '6W63'
-    assert meta['ligand']['name'] == 'X77'
-    assert np.allclose(meta['ligand']['centroid'], EXPECTED_CENTROID, atol=0.01)
-    assert meta['fit']['ligand_min_clearance'] == pytest.approx(-0.679, abs=0.005)
-    assert meta['alignment']['found'] is False
-    assert len(meta['split_presets']) == 4
-    assert all(abs(preset['fracA'] - 0.5) <= 0.2 for preset in meta['split_presets'])
-    assert meta['sdf']['receptor']['dims'] == fixture_meta['sdf']['receptor']['dims']
-    assert meta['sdf']['ligand']['dims'] == fixture_meta['sdf']['ligand']['dims']
-    assert meta['cavity'] is None
+    assert meta['format'] == 'asm2'
+    assert model['receptor']['name'] == '6W63'
+    assert model['receptor']['geometry']['nVerts'] == 74153
+    assert model['receptor']['geometry']['nTris'] == 148316
+    assert ligand_entry['name'] == 'X77'
+    assert ligand_entry['role'] == ''
+    assert ligand_geometry['nVerts'] == 2453
+    assert ligand_geometry['nTris'] == 4902
+    assert np.allclose(ligand_geometry['centroid'], EXPECTED_CENTROID, atol=0.01)
+    assert analysis['fits'][0]['ligand_min_clearance'] == pytest.approx(-0.679, abs=0.005)
+    assert analysis['alignments'][0]['found'] is False
+    assert len(analysis['split_presets']) == 4
+    assert all(abs(preset['fracA'] - 0.5) <= 0.2
+               for preset in analysis['split_presets'])
+    assert analysis['sdf']['receptor']['dims'] == fixture_meta['analysis']['sdf']['receptor']['dims']
+    assert analysis['sdf']['ligands'][0]['dims'] == fixture_meta['analysis']['sdf']['ligands'][0]['dims']
+    assert model['cavity'] is None
     assert bundle.sections['rec_pos'].shape == (74153, 3)
-    assert bundle.sections['sdf_rec'].dtype == np.int8
+    assert bundle.sections['rec_sdf'].dtype == np.int8
     assert_single_ligand_layout(meta, bundle.sections)
 
     assert (out / 'model-data.blob').read_bytes() == blob
@@ -157,13 +177,16 @@ def test_prepare_detects_ligand_copy(fixture_bundle, tmp_path):
     blob = prepare(str(receptor), str(ligand_path), units='angstrom', h=1.0,
                    receptor_name='REC', ligand_names=['LIG'])
     meta = read_bundle(blob).meta
+    alignment = meta['analysis']['alignments'][0]
+    model = meta['model']
 
-    assert meta['alignment']['found'] is True
-    assert meta['alignment']['rmsd'] < 1e-3
-    assert np.allclose(meta['ligand']['centroid'], copy_vertices.mean(0), atol=1e-3)
-    assert meta['receptor']['nVerts'] == 74153
-    assert meta['ligand']['nVerts'] == 2453
-    assert 'ligands' not in meta
+    assert alignment['found'] is True
+    assert alignment['rmsd'] < 1e-3
+    assert np.allclose(model['ligands'][0]['geometry']['centroid'],
+                       copy_vertices.mean(0), atol=1e-3)
+    assert model['receptor']['geometry']['nVerts'] == 74153
+    assert model['ligands'][0]['geometry']['nVerts'] == 2453
+    assert len(model['ligands']) == 1
 
 
 def test_prepare_synthetic_cavity_and_errors(tmp_path):
@@ -182,16 +205,23 @@ def test_prepare_synthetic_cavity_and_errors(tmp_path):
 
     blob = prepare(str(receptor), str(ligand_path), units='angstrom', h=1.0,
                    out_dir=str(out))
-    meta = read_bundle(blob).meta
-    assert meta['cavity'] is not None
-    assert meta['cavity']['volume'] < 0
-    assert meta['cavity']['name'] == 'cavity'
-    assert len(meta['extra']) == 1
-    assert meta['extra'][0]['volume'] < 0
-    assert meta['receptor']['nVerts'] == len(outer)
-    assert meta['alignment']['found'] is False
+    bundle = read_bundle(blob)
+    meta = bundle.meta
+    model = meta['model']
+    analysis = meta['analysis']
+    assert model['cavity'] is not None
+    assert model['cavity']['geometry']['volume'] < 0
+    assert model['cavity']['name'] == 'cavity'
+    assert model['cavity']['geometry']['pos'] == 'cav_pos'
+    assert model['cavity']['geometry']['idx'] == 'cav_idx'
+    assert len(analysis['extra']) == 1
+    assert analysis['extra'][0]['volume'] < 0
+    assert model['receptor']['geometry']['nVerts'] == len(outer)
+    assert analysis['alignments'][0]['found'] is False
     assert (out / 'cavity.stl').exists()
-    assert 'ligands' not in meta
+    assert len(model['ligands']) == 1
+    assert {'cav_pos', 'cav_idx'} <= set(bundle.sections)
+    assert_no_licorice(meta)
 
     empty = tmp_path / 'empty.stl'
     empty.write_bytes(b'\x00' * 80 + struct.pack('<I', 0))
@@ -237,53 +267,56 @@ def test_prepare_multiple_ligands(tmp_path):
                    units='angstrom', h=1.0, out_dir=str(out))
     bundle = read_bundle(blob)
     meta = bundle.meta
+    model = meta['model']
+    analysis = meta['analysis']
+    assert meta['format'] == 'asm2'
+    assert len(model['ligands']) == 3
+    assert [entry['name'] for entry in model['ligands']] == ['LIG0', 'LIG1', 'FREE']
+    assert [entry['role'] for entry in model['ligands']] == ['drug', 'cofactor', 'free']
+    assert model['receptor']['geometry']['nVerts'] == len(outer)
+    assert model['receptor']['geometry']['nTris'] == len(outer_faces)
+    assert model['cavity'] is None
 
-    assert len(meta['ligands']) == 3
-    assert [entry['name'] for entry in meta['ligands']] == ['LIG0', 'LIG1', 'FREE']
-    assert [entry['role'] for entry in meta['ligands']] == ['drug', 'cofactor', 'free']
-    assert meta['receptor']['nVerts'] == len(outer)
-    assert meta['receptor']['nTris'] == len(outer_faces)
-    assert meta['cavity'] is None
+    first, second, third = model['ligands']
+    alignments = analysis['alignments']
+    fits = analysis['fits']
+    assert alignments[0]['found'] is True
+    assert alignments[0]['rmsd'] < 1e-3
+    assert np.allclose(first['geometry']['centroid'], copy_a.mean(0), atol=1e-3)
+    assert alignments[1]['found'] is True
+    assert np.allclose(alignments[1]['R'], np.eye(3))
+    assert np.allclose(alignments[1]['t'], np.zeros(3))
+    assert np.allclose(second['geometry']['centroid'], copy_b.mean(0), atol=1e-6)
+    assert alignments[2]['found'] is False
+    assert np.allclose(third['geometry']['centroid'], free.mean(0), atol=1e-6)
 
-    first, second, third = meta['ligands']
-    assert first['alignment']['found'] is True
-    assert first['alignment']['rmsd'] < 1e-3
-    assert np.allclose(first['centroid'], copy_a.mean(0), atol=1e-3)
-    assert second['alignment']['found'] is True
-    assert np.allclose(second['alignment']['R'], np.eye(3))
-    assert np.allclose(second['alignment']['t'], np.zeros(3))
-    assert np.allclose(second['centroid'], copy_b.mean(0), atol=1e-6)
-    assert third['alignment']['found'] is False
-    assert np.allclose(third['centroid'], free.mean(0), atol=1e-6)
-
+    for index, entry in enumerate(model['ligands']):
+        geometry = part_geometry(entry)
+        assert geometry['pos'] == f'lig{index}_pos'
+        assert geometry['idx'] == f'lig{index}_idx'
+        sdf = analysis['sdf']['ligands'][index]
+        assert sdf['section'] == f'lig{index}_sdf'
+        assert sdf['dims']
+        assert isinstance(fits[index]['ligand_min_clearance'], float)
+    expected_sections = {'rec_pos', 'rec_idx', 'rec_sdf'}
     for index in range(3):
-        entry = meta['ligands'][index]
-        assert entry['pos'] == f'lig{index}_pos'
-        assert entry['idx'] == f'lig{index}_idx'
-        assert entry['sdf']['section'] == f'sdf_lig{index}'
-        assert entry['sdf']['dims']
-        assert isinstance(entry['fit']['ligand_min_clearance'], float)
-    assert np.array_equal(bundle.sections['lig_pos'], bundle.sections['lig0_pos'])
-    assert np.array_equal(bundle.sections['lig_idx'], bundle.sections['lig0_idx'])
-    assert np.array_equal(bundle.sections['sdf_lig'], bundle.sections['sdf_lig0'])
-    assert 'lig2_pos' in bundle.sections and 'sdf_lig2' in bundle.sections
-
-    assert meta['ligand'] == legacy_view(first)
-    assert meta['alignment'] == first['alignment']
-    assert meta['fit'] == first['fit']
-    assert meta['sdf']['ligand'] == {**first['sdf'], 'section': 'sdf_lig'}
+        expected_sections |= {f'lig{index}_pos', f'lig{index}_idx',
+                              f'lig{index}_sdf'}
+    assert set(bundle.sections) == expected_sections
+    for legacy in ('lig_pos', 'lig_idx', 'sdf_lig'):
+        assert legacy not in bundle.sections
     assert_no_licorice(meta)
 
-    presets = meta['split_presets']
+    presets = analysis['split_presets']
     assert len(presets) == 4
     for preset in presets:
         assert {'n', 'd', 'worst', 'fracA', 'feasible',
-                'cut', 'blocked', 'worst_all'} <= set(preset)
+                'cut', 'blocked', 'worst_all'} == set(preset)
         assert isinstance(preset['cut'], list) and isinstance(preset['blocked'], list)
         assert preset['worst_all'] <= preset['worst'] + 1e-9
         expected_cut = []
         for index in (1, 2):
-            vertices = decode_part(bundle, meta['ligands'][index])
+            vertices = decode_part(bundle, model['ligands'][index])
             signed = vertices @ np.asarray(preset['n']) - preset['d']
             if signed.max() > 0.3 and signed.min() < -0.3:
                 expected_cut.append(index)
@@ -300,28 +333,34 @@ def test_prepare_multiple_ligands(tmp_path):
 def test_multiligand_fixture():
     bundle = read_bundle(MULTILIGAND_FIXTURE.read_bytes())
     meta = bundle.meta
-    assert len(meta['ligands']) == 2
-    first, second = meta['ligands']
+    model = meta['model']
+    analysis = meta['analysis']
+    ligands = model['ligands']
+    assert len(ligands) == 2
+    first, second = ligands
+    geometry_0 = part_geometry(first)
+    geometry_1 = part_geometry(second)
     assert first['name'] == 'X77' and first['role'] == '配体'
     assert second['name'] == 'SPH' and second['role'] == '辅因子'
-    assert first['nVerts'] == 2453 and first['nTris'] == 4902
-    assert second['nVerts'] == 162 and second['nTris'] == 320
-    assert first['alignment']['found'] is True
-    assert second['alignment']['found'] is True
-    assert first['alignment']['rmsd'] < 1e-3
-    assert second['alignment']['rmsd'] < 1e-3
-    assert np.allclose(first['centroid'], EXPECTED_CENTROID, atol=0.01)
-    assert np.linalg.norm(np.asarray(second['centroid']) - EXPECTED_CENTROID) >= 8.0
-    assert second['fit']['ligand_min_clearance'] >= 0.4
-    assert meta['ligand'] == legacy_view(first)
+    assert geometry_0['nVerts'] == 2453 and geometry_0['nTris'] == 4902
+    assert geometry_1['nVerts'] == 162 and geometry_1['nTris'] == 320
+    alignments = analysis['alignments']
+    fits = analysis['fits']
+    assert alignments[0]['found'] is True
+    assert alignments[1]['found'] is True
+    assert alignments[0]['rmsd'] < 1e-3
+    assert alignments[1]['rmsd'] < 1e-3
+    assert np.allclose(geometry_0['centroid'], EXPECTED_CENTROID, atol=0.01)
+    assert np.linalg.norm(np.asarray(geometry_1['centroid']) - EXPECTED_CENTROID) >= 8.0
+    assert fits[1]['ligand_min_clearance'] >= 0.4
     assert_no_licorice(meta)
-    assert set(bundle.sections) >= {'lig0_pos', 'lig0_idx', 'lig1_pos', 'lig1_idx',
-                                    'sdf_lig0', 'sdf_lig1',
-                                    'lig_pos', 'lig_idx', 'sdf_lig'}
-    assert np.array_equal(bundle.sections['lig_pos'], bundle.sections['lig0_pos'])
-    assert np.array_equal(bundle.sections['lig_idx'], bundle.sections['lig0_idx'])
-    assert np.array_equal(bundle.sections['sdf_lig'], bundle.sections['sdf_lig0'])
-    presets = meta['split_presets']
+    expected_sections = {
+        'rec_pos', 'rec_idx', 'rec_sdf',
+        'lig0_pos', 'lig0_idx', 'lig0_sdf',
+        'lig1_pos', 'lig1_idx', 'lig1_sdf',
+    }
+    assert set(bundle.sections) == expected_sections
+    presets = analysis['split_presets']
     assert len(presets) == 4
     expected_presets = [
         (0.4972054380664653, True, [], -0.5905983528461817, -0.5905983528461817),
@@ -339,11 +378,10 @@ def test_multiligand_fixture():
         assert abs(preset['fracA'] - 0.5) <= 0.2
         assert {'cut', 'blocked', 'worst_all'} <= set(preset)
         expected_cut = []
-        for index in (1,):
-            vertices = decode_part(bundle, meta['ligands'][index])
-            signed = vertices @ np.asarray(preset['n']) - preset['d']
-            if signed.max() > 0.3 and signed.min() < -0.3:
-                expected_cut.append(index)
+        vertices = decode_part(bundle, ligands[1])
+        signed = vertices @ np.asarray(preset['n']) - preset['d']
+        if signed.max() > 0.3 and signed.min() < -0.3:
+            expected_cut.append(1)
         assert preset['cut'] == expected_cut
 
 
@@ -360,7 +398,7 @@ def test_prepared_bundles_have_no_licorice_keys(tmp_path):
     assert_no_licorice(single_meta)
 
     multiple_meta = read_bundle(MULTILIGAND_FIXTURE.read_bytes()).meta
-    assert len(multiple_meta['ligands']) == 2
+    assert len(multiple_meta['model']['ligands']) == 2
     assert_no_licorice(multiple_meta)
 
 
@@ -372,8 +410,8 @@ def test_split_metrics_cut_and_blocked_on_known_planes():
 
     straddling = np.array([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0],
                            [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
-    metrics = _split_metrics(normal, 0.0, straddling, straddling.mean(0), 0.0,
-                             constant(1.0))
+    metrics = split_metrics(normal, 0.0, straddling, straddling.mean(0), 0.0,
+                            constant(1.0))
     assert metrics['side_a'] is True
     assert metrics['cut'] is True
     assert metrics['insertable'] is True
@@ -381,14 +419,14 @@ def test_split_metrics_cut_and_blocked_on_known_planes():
 
     on_side_b = np.array([[1.0, 0.0, 0.0], [2.0, 0.0, 0.0],
                           [1.5, 1.0, 0.0], [1.5, -1.0, 0.0]])
-    metrics = _split_metrics(normal, 0.5, on_side_b, on_side_b.mean(0), 0.0,
-                             constant(-1.0))
+    metrics = split_metrics(normal, 0.5, on_side_b, on_side_b.mean(0), 0.0,
+                            constant(-1.0))
     assert metrics['side_a'] is False
     assert metrics['cut'] is False
     assert metrics['insertable'] is False
     assert metrics['worst'] == pytest.approx(-1.0)
 
-    assert _split_score(True, 0.5, 0) == pytest.approx(0.12)
-    assert _split_score(False, 0.5, 0) == pytest.approx(0.0)
-    assert _split_score(True, 0.3, 2) == pytest.approx(-0.16)
-    assert _split_score(False, 0.8, 1) == pytest.approx(-0.34)
+    assert split_score(True, 0.5, 0) == pytest.approx(0.12)
+    assert split_score(False, 0.5, 0) == pytest.approx(0.0)
+    assert split_score(True, 0.3, 2) == pytest.approx(-0.16)
+    assert split_score(False, 0.8, 1) == pytest.approx(-0.34)

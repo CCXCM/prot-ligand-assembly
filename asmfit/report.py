@@ -6,8 +6,59 @@ def _fmt(values, digits: int = 2) -> str:
     return ', '.join(f'{float(value):.{digits}f}' for value in values)
 
 
+def _edge_counts(stats: dict) -> tuple[int, int]:
+    edges = (stats or {}).get('edges') or {}
+    if 'open' in edges or 'nonManifold' in edges:
+        return int(edges.get('open', 0)), int(edges.get('nonManifold', 0))
+    return int(edges.get('boundary', 0)), int(edges.get('nonmanifold', 0))
+
+
+def _receptor_stats(meta: dict) -> dict:
+    model = meta.get('model')
+    if isinstance(model, dict):
+        receptor = model.get('receptor') or {}
+        stats = dict(receptor.get('geometry') or {})
+        stats['name'] = receptor.get('name') or ''
+        return stats
+    return meta.get('receptor') or {}
+
+
+def _cavity_stats(meta: dict):
+    model = meta.get('model')
+    if isinstance(model, dict):
+        cavity = model.get('cavity')
+        if cavity is None:
+            return None
+        stats = dict(cavity.get('geometry') or {})
+        stats['name'] = cavity.get('name') or ''
+        return stats
+    return meta.get('cavity')
+
+
 def ligand_entries(meta: dict) -> list[dict]:
-    """One entry per ligand, normalising the legacy single-ligand layout."""
+    """One entry per ligand, normalising both canonical ASM2 and legacy ASM1 layouts."""
+    model = meta.get('model')
+    if isinstance(model, dict):
+        analysis = meta.get('analysis') or {}
+        parts = model.get('ligands') or []
+        alignments = analysis.get('alignments') or []
+        fits = analysis.get('fits') or []
+        entries = []
+        for index, part in enumerate(parts):
+            part = part or {}
+            geometry = dict(part.get('geometry') or {})
+            geometry['name'] = part.get('name') or ''
+            alignment = alignments[index] if index < len(alignments) else {}
+            fit = fits[index] if index < len(fits) else {}
+            entries.append({
+                'index': index,
+                'name': part.get('name') or f'配体 {index + 1}',
+                'role': part.get('role') or '',
+                'part': geometry,
+                'alignment': alignment if isinstance(alignment, dict) else {},
+                'fit': fit if isinstance(fit, dict) else {},
+            })
+        return entries
     ligands = meta.get('ligands')
     if ligands:
         return [{'index': index, 'name': part.get('name') or f'配体 {index + 1}',
@@ -23,16 +74,28 @@ def ligand_entries(meta: dict) -> list[dict]:
 
 def report_dict(meta: dict) -> dict:
     """Collect the report fields derived from a bundle metadata dict."""
-    receptor = meta['receptor']
+    receptor = _receptor_stats(meta)
     entries = ligand_entries(meta)
-    sdf = ((meta.get('sdf') or {}).get('receptor') or {})
+    canonical_sdf = None
+    if isinstance(meta.get('model'), dict):
+        analysis = meta.get('analysis') or {}
+        canonical_sdf = (analysis.get('sdf') or {}).get('receptor')
+    if canonical_sdf is not None:
+        sdf = canonical_sdf
+        split_presets = (meta.get('analysis') or {}).get('split_presets') or []
+        cavity = _cavity_stats(meta)
+    else:
+        sdf = ((meta.get('sdf') or {}).get('receptor') or {})
+        split_presets = meta.get('split_presets', [])
+        cavity = meta.get('cavity')
     sdf_report = {'dims': sdf.get('dims', []), 'h': sdf.get('h')}
     if 'volume_grid' in sdf:
         sdf_report['volume_grid'] = sdf['volume_grid']
     sdf_report['volume_mesh'] = receptor.get('volume')
+    first_part = entries[0]['part'] if entries else {}
     return {
         'receptor': receptor,
-        'ligand': meta['ligand'],
+        'ligand': first_part,
         'ligands': [{
             'name': entry['name'],
             'role': entry['role'],
@@ -42,19 +105,22 @@ def report_dict(meta: dict) -> dict:
             'alignment': entry['alignment'],
             'fit': entry['fit'],
         } for entry in entries],
-        'cavity': meta.get('cavity'),
-        'alignment': meta['alignment'],
-        'fit': meta['fit'],
-        'split_presets': meta.get('split_presets', []),
+        'cavity': cavity,
+        'alignment': entries[0]['alignment'] if entries else {},
+        'fit': entries[0]['fit'] if entries else {},
+        'split_presets': split_presets,
         'sdf_receptor': sdf_report,
     }
 
 
 def render_report(meta: dict) -> str:
     """Render the Chinese markdown report for a bundle metadata dict."""
-    receptor = meta['receptor']
-    cavity = meta.get('cavity')
-    picks = meta.get('split_presets', [])
+    receptor = _receptor_stats(meta)
+    cavity = _cavity_stats(meta)
+    if isinstance(meta.get('model'), dict):
+        picks = (meta.get('analysis') or {}).get('split_presets') or []
+    else:
+        picks = meta.get('split_presets', [])
     entries = ligand_entries(meta)
     receptor_name = receptor.get('name') or '受体'
     ligand_name = entries[0]['name']
@@ -78,18 +144,19 @@ def render_report(meta: dict) -> str:
         cavity_name = cavity.get('name') or ''
         rows.append((f'受体内部空腔 {cavity_name}'.strip(), cavity))
     for title, stats in rows:
-        edges = stats.get('edges') or {}
+        open_edges, nonmanifold_edges = _edge_counts(stats)
         lines.append(
             f"| {title} | {stats['nVerts']} | {stats['nTris']} | {_fmt(stats['size'])} | "
-            f"{stats['volume']:.0f} | {edges.get('boundary', 0)} | {edges.get('nonmanifold', 0)} |")
+            f"{stats['volume']:.0f} | {open_edges} | {nonmanifold_edges} |")
     lines.append('')
     if cavity is not None:
         lines.append(
             f"- 内部空腔：封闭在受体内部的小空腔（体积 {cavity['volume']:.0f} Å³），"
             f"打印时建议直接删掉。")
-    if (receptor.get('edges') or {}).get('nonmanifold'):
+    _, rec_nonmanifold = _edge_counts(receptor)
+    if rec_nonmanifold:
         lines.append(
-            f"- 受体有 {receptor['edges']['nonmanifold']} 条非流形边（两张表面共用一条边），"
+            f"- 受体有 {rec_nonmanifold} 条非流形边（两张表面共用一条边），"
             f"对切片无影响。")
     lines.append('')
     lines.append('## 配体与口袋的配合（原始模型，未做任何调整）')

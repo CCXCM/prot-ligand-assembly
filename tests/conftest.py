@@ -17,13 +17,39 @@ def fixture_bundle():
     return read_bundle(FIXTURE.read_bytes())
 
 
-def part_mesh(bundle, name: str):
+def part_entry(bundle, key):
+    """Resolve a canonical model part by key ('receptor', 'cavity', 'ligand', index or entry)."""
+    if isinstance(key, dict):
+        return key
+    meta = bundle.meta
+    if key == 'receptor':
+        return meta['model']['receptor']
+    if key == 'cavity':
+        return meta['model']['cavity']
+    if key == 'ligand':
+        return meta['model']['ligands'][0]
+    if isinstance(key, str) and key.startswith('ligand'):
+        suffix = key[len('ligand'):]
+        if suffix.isdigit():
+            return meta['model']['ligands'][int(suffix)]
+    if isinstance(key, int):
+        return meta['model']['ligands'][key]
+    raise KeyError(key)
+
+
+def part_geometry(part: dict) -> dict:
+    geometry = part.get('geometry')
+    return geometry if isinstance(geometry, dict) else part
+
+
+def part_mesh(bundle, part):
     """Decode a quantised bundle part back to float64 vertices and int64 triangles."""
-    part = bundle.meta[name]
-    lo, hi = (np.asarray(bound, dtype=np.float64) for bound in part['bbox'])
-    quantised = bundle.sections[part['pos']].astype(np.float64)
+    part = part_entry(bundle, part)
+    geometry = part_geometry(part)
+    lo, hi = (np.asarray(bound, dtype=np.float64) for bound in geometry['bbox'])
+    quantised = bundle.sections[geometry['pos']].astype(np.float64)
     vertices = quantised / 65535.0 * (hi - lo) + lo
-    return vertices, bundle.sections[part['idx']].astype(np.int64)
+    return vertices, bundle.sections[geometry['idx']].astype(np.int64)
 
 
 def rotation_matrix(axis, angle: float) -> np.ndarray:
@@ -41,7 +67,7 @@ def rotation_matrix(axis, angle: float) -> np.ndarray:
 def icosphere(radius: float = 1.0, subdiv: int = 1, center=(0.0, 0.0, 0.0),
               reverse: bool = False):
     """Small closed sphere mesh; reverse=True flips the winding (negative volume)."""
-    from asmfit.meshlib import mesh_volume
+    from asmfit.geometry.mesh import mesh_volume
     phi = (1 + 5 ** 0.5) / 2
     vertices = [
         (-1, phi, 0), (1, phi, 0), (-1, -phi, 0), (1, -phi, 0),

@@ -1,9 +1,11 @@
-"""Tests for the numpy geometry kernel (asmfit.meshlib)."""
+"""Tests for the geometry and SDF kernels (asmfit.geometry.mesh, asmfit.analysis.sdf)."""
 from __future__ import annotations
 
 import numpy as np
 
-from asmfit import meshlib as ml
+from asmfit.analysis import sdf as sdf_module
+from asmfit.analysis.align import kabsch
+from asmfit.geometry import mesh as ml
 from conftest import icosphere, rotation_matrix
 
 
@@ -18,6 +20,12 @@ def cube():
         [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7],
     ], dtype=np.int64)
     return V, F
+
+
+def test_mesh_module_has_no_duplicate_sdf_kernels():
+    for name in ('signed_distance', 'sdf_grid', 'decode_sdf'):
+        assert not hasattr(ml, name)
+        assert callable(getattr(sdf_module, name))
 
 
 def test_weld_merges_duplicates():
@@ -61,7 +69,7 @@ def test_kabsch_recovers_rotation_and_translation():
     R = rotation_matrix([0.3, 1.2, -0.4], 0.9)
     t = np.array([2.0, -1.0, 5.0])
     B = A @ R.T + t
-    recovered_R, recovered_t = ml.kabsch(A, B)
+    recovered_R, recovered_t = kabsch(A, B)
     assert np.allclose(recovered_R, R, atol=1e-12)
     assert np.allclose(recovered_t, t, atol=1e-12)
 
@@ -71,7 +79,7 @@ def test_signed_distance_matches_brute_force():
     rng = np.random.default_rng(3)
     P = rng.normal(size=(25, 3)) * 2.5
     P = np.vstack([P, [[0, 0, 0], [2.0, 0, 0], [0, 0, 2.5], [0.5, 0.2, -0.3]]])
-    d = ml.signed_distance(P, V, F, k=len(V))
+    d = sdf_module.signed_distance(P, V, F, k=len(V))
 
     A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     Q, _ = ml.closest_on_triangles(P[:, None, :], A[None], B[None], C[None])
@@ -84,13 +92,13 @@ def test_signed_distance_matches_brute_force():
 
 def test_sdf_grid_and_decode_are_consistent():
     V, F = icosphere(radius=2.0, subdiv=1)
-    origin, h, dims, encoded, decoded = ml.sdf_grid(V, F, h=0.5)
+    origin, h, dims, encoded, decoded = sdf_module.sdf_grid(V, F, h=0.5)
     assert h == 0.5
     assert encoded.dtype == np.int8
     assert encoded.shape == (int(np.prod(dims)),)
     assert np.allclose(origin, V.min(0) - 3.0)
     # Decoding is exact for values inside the encoded range and preserves the sign.
-    assert np.allclose(ml.decode_sdf(encoded),
+    assert np.allclose(sdf_module.decode_sdf(encoded),
                        np.clip(decoded.reshape(-1), -8.0, 8.0), atol=0.08)
     assert decoded.min() < 0 < decoded.max()
     grid = encoded.reshape(tuple(int(dim) for dim in dims))
