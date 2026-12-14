@@ -1,3 +1,4 @@
+.build/
 .dev/
 .research/
 .claude/
@@ -6,12 +7,8 @@ out/
 bin/
 build/
 dist/
-docs/
 *.stl
 *.wrl
-*.json
-!package.json
-!package-lock.json
 .env
 node_modules/
 __pycache__/

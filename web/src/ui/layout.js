@@ -1,8 +1,8 @@
 // Resizable, collapsible side panels.
 //
 // The widths live in two CSS custom properties on #app (--left-w / --right-w) and the collapsed state in
-// two classes; the grid columns read the properties, so the stage resizes and its ResizeObserver keeps the
-// 3D view in sync. The state is persisted in localStorage and restored on boot.
+// two classes; the grid columns read the properties, so the stage resizes and its ResizeObserver keeps
+// the 3D view in sync. The state is persisted in localStorage and restored on boot.
 
 const KEY = 'asm-layout-v1';
 const DEFAULTS = { leftW: 264, rightW: 318, leftOpen: true, rightOpen: true };

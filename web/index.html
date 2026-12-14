@@ -14,40 +14,52 @@
 <div id="app">
   <header class="topbar">
     <div class="brand">
-      <svg viewBox="0 0 32 32" fill="none" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-        <path d="M5.6 22 A12 12 0 0 1 10 5.6" stroke="#e2e6ea"/>
-        <path d="M26.4 10 A12 12 0 0 1 22 26.4" stroke="#e2e6ea"/>
-        <circle cx="16" cy="16" r="3.6" fill="#ffb224"/>
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <circle cx="16" cy="16" r="12.5" stroke="#2f3843" stroke-width="1.4"/>
+        <path d="M16 3.5A12.5 12.5 0 0 0 3.5 16" stroke="#ffb224" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M16 28.5A12.5 12.5 0 0 0 28.5 16" stroke="#d7dde4" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M16 3.5V9M16 23v5.5" stroke="#68727e" stroke-width="1.2" stroke-linecap="round"/>
+        <circle cx="16" cy="16" r="3.2" fill="#ffb224"/>
       </svg>
       <div>
         <h1>装配检具</h1>
         <p id="brand-sub">装配检具 · 打印前预览</p>
       </div>
     </div>
-    <div class="viewset" id="views" role="group" aria-label="视图">
-      <button data-view="asm" class="on">装配</button>
-      <button data-view="a">A 半</button>
-      <button data-view="b">B 半</button>
-      <span class="sep"></span>
-      <button data-view="top">俯视</button>
-      <button data-view="front">正视</button>
-      <button data-view="side">侧视</button>
-      <button data-view="reset">复位</button>
+    <div class="viewset" id="views" role="group" aria-label="视图切换">
+      <button type="button" data-view="assembly" class="on" title="完整装配视图（不改变拆分设置）">装配</button>
+      <button type="button" data-view="halfA" title="只显示 A 半（需启用拆分）">A 半</button>
+      <button type="button" data-view="halfB" title="只显示 B 半（需启用拆分）">B 半</button>
+      <span class="sep" aria-hidden="true"></span>
+      <button type="button" data-view="top" title="俯视图">俯视</button>
+      <button type="button" data-view="front" title="正视图">正视</button>
+      <button type="button" data-view="side" title="侧视图">侧视</button>
+      <button type="button" data-view="reset" title="复位视角">复位</button>
     </div>
     <div class="actions">
-      <button id="b-shot" class="ghost" title="把当前画面存成 PNG">截图</button>
-      <button id="b-config" class="ghost" title="把当前参数存成 JSON">导出配置</button>
-      <button id="b-config-in" class="ghost" title="载入之前导出的 JSON 配置">导入配置</button>
-      <input type="file" id="f-config" accept=".json,application/json" hidden>
+      <button type="button" id="b-shot" class="ghost" title="把当前画面保存为 PNG 截图">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5h2.1l1-1.8h3.8l1 1.8H14v7H2z"/><circle cx="8" cy="9" r="2"/></svg>截图
+      </button>
     </div>
   </header>
 
-  <aside class="panel left" aria-label="部件">
-    <div class="group">
-      <h3>模型</h3>
-      <div id="blob-import">
-        <div class="btnrow" style="margin-top:0"><button id="b-blob">导入模型数据 (.blob)</button></div>
+  <aside class="panel left" aria-label="模型与部件">
+    <section class="group" aria-label="项目与模型">
+      <h3>项目与模型</h3>
+      <p class="desc">载入离线模型数据与工程文件；模型也可由本地服务器预处理。</p>
+      <div id="blob-import" class="asset-drop">
+        <button type="button" id="b-blob" class="primary" title="选择本地 .blob 模型数据文件">导入模型数据 (.blob)</button>
         <input type="file" id="f-blob" accept=".blob" hidden>
+        <p class="hint tight">离线模型数据 · 支持 ASM1 / ASM2</p>
+      </div>
+      <div class="project-block">
+        <div class="subhead">工程文件</div>
+        <div class="btnrow flush project-actions">
+          <button type="button" id="b-config-in" title="载入工程 JSON 文件（兼容旧版配置）">导入工程</button>
+          <button type="button" id="b-config" title="把当前工程参数导出为工程 JSON 文件">导出工程</button>
+        </div>
+        <input type="file" id="f-config" accept=".json,application/json" hidden>
+        <p class="hint drop-hint">拖入 <b>.blob</b> 模型 / <b>.json</b> 工程 / <b>STL·3MF·OBJ</b> 外部部件</p>
       </div>
       <div id="server-import-block" hidden>
         <p class="server-head">导入受体 / 配体模型</p>
@@ -55,244 +67,420 @@
           <div class="row"><label for="f-rec-model">受体模型</label><input type="file" id="f-rec-model" required></div>
           <div class="row"><label for="in-rec-name">受体名称</label><input type="text" id="in-rec-name" placeholder="默认取文件名"></div>
           <div id="lig-rows"></div>
-          <div class="btnrow"><button id="b-add-lig" type="button">添加配体</button></div>
+          <div class="btnrow"><button type="button" id="b-add-lig">添加配体</button></div>
           <div class="row"><label for="s-units">单位</label><select id="s-units"><option value="auto">自动</option><option value="angstrom">Å</option><option value="mm">mm</option></select></div>
-          <div class="btnrow"><button id="b-server-prepare" type="submit">生成并载入</button></div>
-          <div class="btnrow" id="blob-save" hidden><button id="b-blob-save" type="button">保存模型数据 (.blob)</button></div>
+          <div class="btnrow"><button type="submit" id="b-server-prepare" class="primary">生成并载入</button></div>
+          <div class="btnrow" id="blob-save" hidden><button type="button" id="b-blob-save" class="primary">保存模型数据 (.blob)</button></div>
           <p class="hint" id="blob-save-hint" hidden></p>
           <p class="hint server-status" id="server-status" role="status" aria-live="polite"></p>
         </form>
       </div>
-    </div>
-    <div class="group">
-      <h3>部件</h3>
-      <div class="part">
-        <div class="part-head"><span class="sw" style="background:#e9e3d6"></span><span class="name" id="part-rec">受体</span><span class="dim" id="d-rec"></span>
-          <label class="check"><input type="checkbox" id="c-rec" checked></label></div>
-        <div class="row"><label for="r-rec-op">透明度</label><input type="range" id="r-rec-op" min="0.05" max="1" step="0.01"><output id="o-rec-op"></output><span class="unit">%</span></div>
+    </section>
+
+    <section class="group" aria-label="部件树">
+      <h3>部件树</h3>
+      <p class="desc">勾选控制显隐，点击配体切换当前配合对象。</p>
+      <div class="part-tree">
+        <div class="part">
+          <div class="part-head">
+            <span class="sw" style="background:#e9e3d6"></span>
+            <span class="name" id="part-rec">受体</span>
+            <span class="dim" id="d-rec"></span>
+            <label class="check" title="显示 / 隐藏受体"><input type="checkbox" id="c-rec" checked aria-label="显示受体"></label>
+          </div>
+          <div class="row">
+            <label for="r-rec-op">透明度</label>
+            <input type="range" id="r-rec-op" min="0.05" max="1" step="0.01" value="0.38">
+            <output id="o-rec-op"></output>
+            <span class="unit">%</span>
+          </div>
+        </div>
+        <div id="lig-list" class="lig-list"></div>
+        <div class="part">
+          <div class="row">
+            <label for="r-lig-op">配体透明度</label>
+            <input type="range" id="r-lig-op" min="0.05" max="1" step="0.01" value="1">
+            <output id="o-lig-op"></output>
+            <span class="unit">%</span>
+          </div>
+        </div>
+        <div class="part">
+          <div class="part-head">
+            <span class="sw" style="background:#c56bff"></span>
+            <span class="name">内部空腔</span>
+            <span class="dim">不打印</span>
+            <label class="check" title="显示 / 隐藏内部空腔"><input type="checkbox" id="c-cav" aria-label="显示内部空腔"></label>
+          </div>
+        </div>
+        <div class="part">
+          <div class="part-head">
+            <span class="sw" style="background:linear-gradient(90deg,#ff4d4d 50%,#3d7bff 50%)"></span>
+            <span class="name">磁铁</span>
+            <span class="dim" id="d-mag">0 个</span>
+            <label class="check" title="显示 / 隐藏磁铁"><input type="checkbox" id="c-mag" checked aria-label="显示磁铁"></label>
+          </div>
+        </div>
       </div>
-      <div id="lig-list"></div>
-      <div class="part">
-        <div class="row"><label for="r-lig-op">透明度</label><input type="range" id="r-lig-op" min="0.05" max="1" step="0.01"><output id="o-lig-op"></output><span class="unit">%</span></div>
-      </div>
-      <div class="part">
-        <div class="part-head"><span class="sw" style="background:#c56bff"></span><span class="name">内部空腔</span><span class="dim">不打印</span>
-          <label class="check"><input type="checkbox" id="c-cav"></label></div>
-      </div>
-      <div class="part">
-        <div class="part-head"><span class="sw" style="background:linear-gradient(90deg,#ff4d4d 50%,#3d7bff 50%)"></span><span class="name">磁铁</span><span class="dim" id="d-mag">0 个</span>
-          <label class="check"><input type="checkbox" id="c-mag" checked></label></div>
-      </div>
-    </div>
-    <div class="group">
+    </section>
+
+    <section class="group" aria-label="显示">
       <h3>显示</h3>
-      <div class="row"><label class="check"><input type="checkbox" id="c-color" checked>间隙着色</label></div>
-      <div class="row"><label class="check"><input type="checkbox" id="c-bed" checked>打印床</label></div>
-      <div class="row"><label class="check"><input type="checkbox" id="c-axes" checked>坐标轴</label></div>
-      <div class="row"><label class="check"><input type="checkbox" id="c-wire">受体线框</label></div>
-    </div>
-    <div class="group">
-      <h3>导入部件</h3>
-      <div class="btnrow" style="margin-top:0"><button id="b-import">导入 STL / 3MF / OBJ</button></div>
+      <div class="toggle-grid">
+        <label class="check"><input type="checkbox" id="c-color" checked><span>间隙着色</span></label>
+        <label class="check"><input type="checkbox" id="c-bed" checked><span>打印床</span></label>
+        <label class="check"><input type="checkbox" id="c-axes" checked><span>坐标轴</span></label>
+        <label class="check"><input type="checkbox" id="c-wire"><span>受体线框</span></label>
+      </div>
+    </section>
+
+    <section class="group" aria-label="外部部件">
+      <h3>外部部件 <span class="tag">仅预览</span></h3>
+      <p class="desc">叠加 STL / 3MF / OBJ 外部部件，仅用于预览参照，不随装配导出。</p>
+      <div class="btnrow flush">
+        <button type="button" id="b-import">导入 STL / 3MF / OBJ</button>
+      </div>
       <input type="file" id="f-import" accept=".stl,.3mf,.obj" multiple hidden>
-      <div id="import-list" class="mag-list" style="margin-top:9px"></div>
-    </div>
+      <div id="import-list" class="mag-list stack"><div class="empty">尚未导入外部部件</div></div>
+    </section>
   </aside>
 
-  <div class="resizer" id="rz-left" role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度（单击收起或展开，拖动改宽度）" tabindex="0" title="拖动调整宽度，单击收起/展开"><span class="grip"></span></div>
+  <div class="resizer" id="rz-left" role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度（单击收起或展开，拖动改宽度）" aria-valuemin="200" aria-valuemax="420" aria-valuenow="264" tabindex="0" title="拖动调整宽度，单击收起/展开"><span class="grip"></span></div>
 
-  <main class="stage" id="stage">
-    <canvas id="gl" tabindex="0"></canvas>
-    <div class="hud tl"><span class="tag" id="pick-tag" hidden></span></div>
-    <div class="hud bl" id="hud-help"><kbd>左键</kbd>旋转 <kbd>滚轮</kbd>缩放 <kbd>右键</kbd>平移</div>
-    <div class="hud br" id="hud-scale"></div>
+  <main class="stage" id="stage" aria-label="三维装配视图">
+    <canvas id="gl" tabindex="0" aria-label="三维装配画布"></canvas>
+    <div class="welcome" id="welcome">
+      <div class="welcome-card">
+        <p class="welcome-kicker">ASSEMBLY GAUGE</p>
+        <h2 class="welcome-title">从模型数据开始</h2>
+        <p class="welcome-text">导入离线模型数据（.blob）或工程文件（.json），即可预览装配、拆分、连接件与打印输出。所有处理都在本机完成。</p>
+        <div class="welcome-actions">
+          <button type="button" id="b-welcome-import" class="primary">导入模型数据 (.blob)</button>
+        </div>
+        <p class="hint welcome-server" id="welcome-server-hint" hidden>本地服务模式：请使用左侧“导入受体 / 配体模型”表单生成模型。</p>
+        <ul class="welcome-facts">
+          <li>支持 ASM1 / ASM2</li>
+          <li>离线可用</li>
+          <li>可拖入 .blob / .json / STL·3MF·OBJ</li>
+        </ul>
+      </div>
+    </div>
+    <div class="gizmo-bar" id="gizmo-bar" hidden>
+      <div class="gizmo-target">
+        <span class="sw" aria-hidden="true"></span>
+        <span id="gizmo-target">配体</span>
+      </div>
+      <div class="gizmo-modes" role="group" aria-label="操控模式">
+        <button type="button" id="b-gizmo-move" data-gizmo-mode="translate" class="on" title="平移模式（W）">平移</button>
+        <button type="button" id="b-gizmo-rotate" data-gizmo-mode="rotate" title="旋转模式（E）">旋转</button>
+      </div>
+      <span class="gizmo-step" id="gizmo-step">细 0.1 mm · 1° · Shift 粗调</span>
+      <label class="check inline-check gizmo-toggle" title="显示或隐藏操控杆"><input type="checkbox" id="c-gizmo" checked><span>操控杆</span></label>
+      <span class="gizmo-axes" aria-hidden="true"><i class="ax ax-x"></i>X<i class="ax ax-y"></i>Y<i class="ax ax-z"></i>Z</span>
+    </div>
+    <div class="hud tl"><span class="tag" id="pick-tag" hidden role="status" aria-live="polite"></span></div>
+    <div class="hud bl" id="hud-help">
+      <span><kbd>左键拖动</kbd>旋转</span>
+      <span><kbd>滚轮</kbd>缩放</span>
+      <span><kbd>右键拖动</kbd>平移</span>
+      <span><kbd>W</kbd>平移</span>
+      <span><kbd>E</kbd>旋转</span>
+      <span><kbd>Shift</kbd>粗调</span>
+      <span><kbd>Esc</kbd>取消</span>
+    </div>
+    <div class="hud br" id="hud-scale">1 Å = — mm</div>
     <div class="fatal" id="fatal" hidden></div>
   </main>
 
-  <div class="resizer" id="rz-right" role="separator" aria-orientation="vertical" aria-label="调整右侧栏宽度（单击收起或展开，拖动改宽度）" tabindex="0" title="拖动调整宽度，单击收起/展开"><span class="grip"></span></div>
+  <div class="resizer" id="rz-right" role="separator" aria-orientation="vertical" aria-label="调整右侧栏宽度（单击收起或展开，拖动改宽度）" aria-valuemin="250" aria-valuemax="560" aria-valuenow="318" tabindex="0" title="拖动调整宽度，单击收起/展开"><span class="grip"></span></div>
 
-  <aside class="panel right" aria-label="装配检查">
-    <div class="verdicts">
-      <div class="verdict" id="v-fit" data-s="idle"><span class="k">配合</span><span class="v">—</span></div>
-      <div class="verdict" id="v-mag" data-s="idle"><span class="k">磁铁</span><span class="v">—</span></div>
+  <aside class="panel right" aria-label="装配检查与输出">
+    <div class="verdicts" aria-label="检查结论">
+      <div class="verdict" id="v-fit" data-s="idle" title="配合检查结论"><span class="k">配合</span><span class="v">—</span></div>
+      <div class="verdict" id="v-conn" data-s="idle" title="连接检查结论"><span class="k">连接</span><span class="v">—</span></div>
+      <div class="verdict" id="v-out" data-s="idle" title="输出检查结论"><span class="k">输出</span><span class="v">—</span></div>
     </div>
-    <nav class="tabs" id="tabs">
-      <button data-tab="fit" class="on">配合</button>
-      <button data-tab="split">拆分</button>
-      <button data-tab="mag">磁铁</button>
-      <button data-tab="print">打印</button>
+    <nav class="tabs" id="tabs" aria-label="功能分区">
+      <button type="button" data-tab="fit" class="on">配合</button>
+      <button type="button" data-tab="split">拆分</button>
+      <button type="button" data-tab="connectors">连接</button>
+      <button type="button" data-tab="stand">支架</button>
+      <button type="button" data-tab="output">输出</button>
     </nav>
 
-    <section class="tab on" data-tab="fit">
-      <div class="group">
-        <h3>比例</h3>
-        <div class="row"><label for="r-scale">1 Å =</label><input type="range" id="r-scale" min="0.3" max="2.5" step="0.01"><output id="o-scale"></output><span class="unit">mm</span></div>
-        <p class="hint" id="h-size"></p>
-      </div>
-      <div class="group">
-        <h3 id="h-fit-title">配合调整</h3>
-        <div class="chips" id="lig-chips" hidden></div>
-        <div class="row"><label for="r-target">目标间隙</label><input type="range" id="r-target" min="0.05" max="0.6" step="0.01"><output id="o-target"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-poff">口袋扩大</label><input type="range" id="r-poff" min="0" max="2" step="0.01"><output id="o-poff"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-loff">配体内缩</label><input type="range" id="r-loff" min="0" max="1.5" step="0.01"><output id="o-loff"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-lscl">配体缩放</label><input type="range" id="r-lscl" min="0.7" max="1" step="0.005"><output id="o-lscl"></output><span class="unit">%</span></div>
-        <div class="btnrow">
-          <button id="b-auto-pocket" title="只把口袋放大到刚好达到目标间隙">只扩口袋</button>
-          <button id="b-auto-half" title="口袋和配体各承担一半">各一半</button>
-          <button id="b-auto-lig" title="只把配体表面内缩到刚好达到目标间隙">只缩配体</button>
-          <button id="b-fit-reset">复位</button>
+    <section class="tab on" data-tab="fit" aria-label="配合">
+      <header class="domain-head">
+        <h2><span class="idx">01</span>配合</h2>
+        <p class="domain-desc">确定打印比例与配合间隙，消除配体与受体口袋的干涉。</p>
+      </header>
+      <div class="tab-body">
+        <div class="group">
+          <h3>打印比例</h3>
+          <div class="row"><label for="r-scale">1 Å =</label><input type="range" id="r-scale" min="0.3" max="2.5" step="0.01" value="1"><output id="o-scale"></output><span class="unit">mm</span></div>
+          <p class="hint" id="h-size"></p>
         </div>
-      </div>
-      <div class="group">
-        <h3 id="h-pose-title">配体位姿</h3>
-        <div class="row"><label for="r-px">位置 X</label><input type="range" id="r-px" min="-5" max="5" step="0.05"><output id="o-px"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-py">位置 Y</label><input type="range" id="r-py" min="-5" max="5" step="0.05"><output id="o-py"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-pz">位置 Z</label><input type="range" id="r-pz" min="-5" max="5" step="0.05"><output id="o-pz"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-prx">旋转 RX</label><input type="range" id="r-prx" min="-180" max="180" step="1"><output id="o-prx"></output><span class="unit">°</span></div>
-        <div class="row"><label for="r-pry">旋转 RY</label><input type="range" id="r-pry" min="-180" max="180" step="1"><output id="o-pry"></output><span class="unit">°</span></div>
-        <div class="row"><label for="r-prz">旋转 RZ</label><input type="range" id="r-prz" min="-180" max="180" step="1"><output id="o-prz"></output><span class="unit">°</span></div>
-        <div class="btnrow"><button id="b-pose-reset">复位位姿</button></div>
-        <dl class="readout" style="margin-top:11px">
-          <div><dt>接触 &lt; 1 Å</dt><dd id="m-contact">—</dd></div>
-          <div><dt>埋藏 &lt; 2 Å</dt><dd id="m-buried">—</dd></div>
-          <div><dt>中心偏移</dt><dd id="m-shift">—</dd></div>
-        </dl>
-      </div>
-      <div class="group">
-        <h3>结果</h3>
-        <dl class="readout">
-          <div><dt>最小间隙</dt><dd id="m-clear">—</dd></div>
-          <div><dt>最大干涉</dt><dd id="m-inter">—</dd></div>
-          <div><dt>间隙不足</dt><dd id="m-tight">—</dd></div>
-        </dl>
-        <div class="legend">
-          <div class="bar"></div>
-          <div class="ticks"><span>干涉</span><span>0</span><span id="lg-target"></span><span>充足</span></div>
+        <div class="group">
+          <h3 id="h-fit-title">配合调整</h3>
+          <div class="chips" id="lig-chips" hidden></div>
+          <div class="row"><label for="r-target">目标间隙</label><input type="range" id="r-target" min="0.05" max="0.6" step="0.01" value="0.2"><output id="o-target"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-poff">口袋扩大</label><input type="range" id="r-poff" min="0" max="2" step="0.01" value="0"><output id="o-poff"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-loff">配体内缩</label><input type="range" id="r-loff" min="0" max="1.5" step="0.01" value="0"><output id="o-loff"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-lscl">配体缩放</label><input type="range" id="r-lscl" min="0.7" max="1" step="0.005" value="1"><output id="o-lscl"></output><span class="unit">%</span></div>
+          <div class="btnrow solve">
+            <button type="button" id="b-auto-pocket" title="只把口袋放大到刚好达到目标间隙">只扩口袋</button>
+            <button type="button" id="b-auto-half" title="口袋和配体各承担一半">各一半</button>
+            <button type="button" id="b-auto-lig" title="只把配体表面内缩到刚好达到目标间隙">只缩配体</button>
+            <button type="button" id="b-fit-reset" class="ghost" title="复位配体缩放、内缩与口袋偏移">复位</button>
+          </div>
         </div>
-        <table class="dims lig-table" id="lig-table" hidden><thead><tr><th>配体</th><th>最小间隙</th><th>状态</th></tr></thead><tbody id="lig-body"></tbody></table>
+        <div class="group">
+          <h3 id="h-pose-title">配体位姿</h3>
+          <div class="subhead">平移 (mm)</div>
+          <div class="row"><label for="r-px">位置 X</label><input type="range" id="r-px" min="-5" max="5" step="0.05" value="0"><output id="o-px"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-py">位置 Y</label><input type="range" id="r-py" min="-5" max="5" step="0.05" value="0"><output id="o-py"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-pz">位置 Z</label><input type="range" id="r-pz" min="-5" max="5" step="0.05" value="0"><output id="o-pz"></output><span class="unit">mm</span></div>
+          <div class="subhead">旋转 (°)</div>
+          <div class="row"><label for="r-prx">旋转 RX</label><input type="range" id="r-prx" min="-180" max="180" step="1" value="0"><output id="o-prx"></output><span class="unit">°</span></div>
+          <div class="row"><label for="r-pry">旋转 RY</label><input type="range" id="r-pry" min="-180" max="180" step="1" value="0"><output id="o-pry"></output><span class="unit">°</span></div>
+          <div class="row"><label for="r-prz">旋转 RZ</label><input type="range" id="r-prz" min="-180" max="180" step="1" value="0"><output id="o-prz"></output><span class="unit">°</span></div>
+          <div class="btnrow"><button type="button" id="b-pose-reset" class="ghost">复位位姿</button></div>
+          <dl class="readout">
+            <div><dt>接触 &lt; 1 Å</dt><dd id="m-contact">—</dd></div>
+            <div><dt>埋藏 &lt; 2 Å</dt><dd id="m-buried">—</dd></div>
+            <div><dt>中心偏移</dt><dd id="m-shift">—</dd></div>
+          </dl>
+        </div>
+        <div class="group">
+          <h3>间隙评估</h3>
+          <dl class="readout">
+            <div><dt>最小间隙</dt><dd id="m-clear">—</dd></div>
+            <div><dt>最大干涉</dt><dd id="m-inter">—</dd></div>
+            <div><dt>间隙不足</dt><dd id="m-tight">—</dd></div>
+          </dl>
+          <div class="legend">
+            <div class="bar"></div>
+            <div class="ticks"><span>干涉</span><span>0</span><span id="lg-target"></span><span>充足</span></div>
+          </div>
+          <table class="dims lig-table" id="lig-table" hidden>
+            <thead><tr><th>配体</th><th>最小间隙</th><th>状态</th></tr></thead>
+            <tbody id="lig-body"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
-    <section class="tab" data-tab="split">
-      <div class="group">
-        <h3>切面</h3>
-        <div class="row"><label class="check"><input type="checkbox" id="c-split">启用拆分</label></div>
-        <div class="row"><label for="r-az">法向方位</label><input type="range" id="r-az" min="-180" max="180" step="1"><output id="o-az"></output><span class="unit">°</span></div>
-        <div class="row"><label for="r-el">法向仰角</label><input type="range" id="r-el" min="-90" max="90" step="1"><output id="o-el"></output><span class="unit">°</span></div>
-        <div class="row"><label for="r-off">切面位置</label><input type="range" id="r-off" min="-25" max="25" step="0.1"><output id="o-off"></output><span class="unit">mm</span></div>
-        <div class="btnrow" id="split-presets">
-          <button data-p="0">推荐 1</button>
-          <button data-p="1">推荐 2</button>
-          <button data-p="2">推荐 3</button>
-          <button data-p="x">X</button>
-          <button data-p="y">Y</button>
-          <button data-p="z">Z</button>
-          <button data-p="flip">反转</button>
+    <section class="tab" data-tab="split" aria-label="拆分">
+      <header class="domain-head">
+        <h2><span class="idx">02</span>拆分</h2>
+        <p class="domain-desc">用切面把受体分为 A / B 两半，并预览爆炸距离与碎块风险。</p>
+      </header>
+      <div class="tab-body">
+        <div class="group">
+          <h3>切面</h3>
+          <label class="check check-lg"><input type="checkbox" id="c-split"><span>启用拆分</span></label>
+          <div class="row"><label for="r-az">法向方位</label><input type="range" id="r-az" min="-180" max="180" step="1" value="0"><output id="o-az"></output><span class="unit">°</span></div>
+          <div class="row"><label for="r-el">法向仰角</label><input type="range" id="r-el" min="-90" max="90" step="1" value="0"><output id="o-el"></output><span class="unit">°</span></div>
+          <div class="row"><label for="r-off">切面位置</label><input type="range" id="r-off" min="-25" max="25" step="0.1" value="0"><output id="o-off"></output><span class="unit">mm</span></div>
+          <div class="subhead">预设切面</div>
+          <div class="presets" id="split-presets" role="group" aria-label="切面预设">
+            <button type="button" data-p="0">推荐 1</button>
+            <button type="button" data-p="1">推荐 2</button>
+            <button type="button" data-p="2">推荐 3</button>
+            <button type="button" data-p="3">推荐 4</button>
+            <button type="button" data-p="x" title="沿 X 轴法向切分">X</button>
+            <button type="button" data-p="y" title="沿 Y 轴法向切分">Y</button>
+            <button type="button" data-p="z" title="沿 Z 轴法向切分">Z</button>
+            <button type="button" data-p="flip" title="反转切面法向，交换 A / B 半">反转</button>
+          </div>
+          <p class="hint">推荐预设来自模型分析结果；切换当前配体会固定切面锚点。</p>
         </div>
-      </div>
-      <div class="group">
-        <h3>拆分预览</h3>
-        <div class="row"><label for="r-exp">爆炸距离</label><input type="range" id="r-exp" min="0" max="40" step="0.1"><output id="o-exp"></output><span class="unit">mm</span></div>
-        <div class="btnrow">
-          <button id="b-look">看向切面</button>
-          <label class="check"><input type="checkbox" id="c-showa" checked>A 半</label>
-          <label class="check"><input type="checkbox" id="c-showb" checked>B 半</label>
+        <div class="group">
+          <h3>拆分预览</h3>
+          <div class="row"><label for="r-exp">爆炸距离</label><input type="range" id="r-exp" min="0" max="40" step="0.1" value="0"><output id="o-exp"></output><span class="unit">mm</span></div>
+          <div class="row check-row">
+            <button type="button" id="b-look" title="把视角对准当前切面">看向切面</button>
+            <label class="check"><input type="checkbox" id="c-showa" checked><span>A 半</span></label>
+            <label class="check"><input type="checkbox" id="c-showb" checked><span>B 半</span></label>
+          </div>
+          <dl class="readout single">
+            <div><dt>A 半体积占比</dt><dd id="m-fraca">—</dd></div>
+          </dl>
         </div>
-        <dl class="readout" style="margin-top:11px;grid-template-columns:max-content">
-          <div><dt>A 半体积</dt><dd id="m-fraca">—</dd></div>
-        </dl>
-        <p class="hint" id="h-frag"></p>
+        <div class="group">
+          <div class="card-head">
+            <h3>碎块检查</h3>
+            <label class="check inline-check frag-check" title="在三维视图中高亮碎块与碎屑">
+              <input type="checkbox" id="c-fragcolor"><span><i class="frag-swatch" aria-hidden="true"></i>碎块着色</span>
+            </label>
+          </div>
+          <div id="frag-panel" class="frag-panel" aria-live="polite" data-s="idle">
+            <div class="frag-empty">启用拆分后显示碎块检查。</div>
+          </div>
+          <p class="hint">调整切面位置或方向可以避开碎块，或将碎块归到另一半。</p>
+        </div>
       </div>
     </section>
 
-    <section class="tab" data-tab="mag">
-      <div class="group">
-        <h3>添加磁铁</h3>
-        <div class="btnrow" style="margin-top:0">
-          <button id="b-pick-plane" class="toggle">在切面上点选</button>
-          <button id="b-pick-surf" class="toggle">在表面点选</button>
+    <section class="tab" data-tab="connectors" aria-label="连接">
+      <header class="domain-head">
+        <h2><span class="idx">03</span>连接</h2>
+        <p class="domain-desc">磁铁连接与立柱底座两套独立连接件，可分别用于切面或整件支撑。</p>
+      </header>
+      <div class="tab-body">
+        <div class="group">
+          <div class="card-head"><h3>磁铁连接</h3><span class="tag">切面 / 表面</span></div>
+          <div class="btnrow split2">
+            <button type="button" id="b-pick-plane" class="toggle" title="在切面上点选放置成对磁铁">切面点选</button>
+            <button type="button" id="b-pick-surf" class="toggle" title="在受体或配体表面点选嵌入磁铁">表面点选</button>
+          </div>
+          <div class="row"><label for="r-md">直径</label><input type="range" id="r-md" min="2" max="12" step="0.5" value="5"><output id="o-md"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-mh">厚度</label><input type="range" id="r-mh" min="1" max="5" step="0.5" value="2"><output id="o-mh"></output><span class="unit">mm</span></div>
+          <div class="chips" id="mag-presets" role="group" aria-label="常用磁铁尺寸">
+            <button type="button" data-d="3" data-h="1">3×1</button>
+            <button type="button" data-d="4" data-h="2">4×2</button>
+            <button type="button" data-d="5" data-h="2">5×2</button>
+            <button type="button" data-d="6" data-h="3">6×3</button>
+            <button type="button" data-d="8" data-h="3">8×3</button>
+            <button type="button" data-d="10" data-h="2">10×2</button>
+          </div>
+          <p class="hint">切面点选生成 A / B 半成对磁铁；表面点选生成嵌入受体或配体的磁铁。</p>
         </div>
-        <div class="row" style="margin-top:10px"><label for="r-md">直径</label><input type="range" id="r-md" min="2" max="12" step="0.5"><output id="o-md"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-mh">厚度</label><input type="range" id="r-mh" min="1" max="5" step="0.5"><output id="o-mh"></output><span class="unit">mm</span></div>
-        <div class="chips" id="mag-presets">
-          <button data-d="3" data-h="1">3×1</button><button data-d="4" data-h="2">4×2</button><button data-d="5" data-h="2">5×2</button>
-          <button data-d="6" data-h="3">6×3</button><button data-d="8" data-h="3">8×3</button><button data-d="10" data-h="2">10×2</button>
+        <div class="group">
+          <div class="card-head"><h3>磁铁孔</h3><span class="tag">导出打孔</span></div>
+          <div class="row"><label for="r-hd">孔深</label><input type="range" id="r-hd" min="0.5" max="8" step="0.1" value="2"><output id="o-hd"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-hg">孔壁间隙</label><input type="range" id="r-hg" min="0" max="0.6" step="0.01" value="0.15"><output id="o-hg"></output><span class="unit">mm</span></div>
+          <label class="check check-lg"><input type="checkbox" id="c-holes" checked><span>导出 A / B 半时打孔</span></label>
+          <p class="hint" id="hole-hint"></p>
         </div>
-      </div>
-      <div class="group">
-        <h3>磁铁孔</h3>
-        <div class="row"><label for="r-hd">孔深</label><input type="range" id="r-hd" min="0.5" max="8" step="0.1"><output id="o-hd"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-hg">孔壁间隙</label><input type="range" id="r-hg" min="0" max="0.6" step="0.01"><output id="o-hg"></output><span class="unit">mm</span></div>
-        <div class="row"><label class="check"><input type="checkbox" id="c-holes" checked>导出 A / B 半时打孔</label></div>
-        <p class="hint" id="hole-hint"></p>
-      </div>
-      <div class="group">
-        <h3>清单 <span class="count" id="mag-count">0</span></h3>
-        <div id="mag-list" class="mag-list"></div>
+        <div class="group">
+          <div class="card-head"><h3>磁铁清单</h3><span class="count" id="mag-count">0</span></div>
+          <div id="mag-list" class="mag-list"><div class="empty">还没有磁铁</div></div>
+        </div>
+        <div class="group">
+          <div class="card-head">
+            <h3>立柱底座</h3>
+            <label class="check inline-check" title="启用立柱底座连接"><input type="checkbox" id="c-dowel"><span>启用</span></label>
+          </div>
+          <p class="desc tight">独立于展示支架：在受体内打孔并生成可插拔的底板与立柱。</p>
+          <div class="row"><label for="r-pdia">立柱直径</label><input type="range" id="r-pdia" min="2" max="12" step="0.5" value="6"><output id="o-pdia"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-pdep">孔深</label><input type="range" id="r-pdep" min="1" max="8" step="0.5" value="3"><output id="o-pdep"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-pgap">孔壁间隙</label><input type="range" id="r-pgap" min="0" max="0.5" step="0.01" value="0.15"><output id="o-pgap"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-bdia">底板直径</label><input type="range" id="r-bdia" min="20" max="120" step="1" value="44"><output id="o-bdia"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-bthk">底板厚度</label><input type="range" id="r-bthk" min="1" max="8" step="0.5" value="3"><output id="o-bthk"></output><span class="unit">mm</span></div>
+          <div class="btnrow"><button type="button" id="b-dowel-view" title="从底面观察立柱底座">底面视图</button></div>
+          <p class="hint info-box" id="dowel-info" role="status" aria-live="polite"></p>
+        </div>
       </div>
     </section>
 
-    <section class="tab" data-tab="print">
-      <div class="group">
-        <h3>打印机</h3>
-        <div class="row"><label for="s-printer">机型</label><select id="s-printer"></select></div>
-        <div class="row"><label for="s-nozzle">喷嘴</label><select id="s-nozzle"><option value="0.2">0.2 mm</option><option value="0.4" selected>0.4 mm</option><option value="0.6">0.6 mm</option></select></div>
-        <p class="hint" id="bed-hint"></p>
-        <div class="row" id="custom-bed" hidden><label>自定义</label><input type="number" id="n-bx" min="50" max="500" step="1" aria-label="床宽 X"><input type="number" id="n-by" min="50" max="500" step="1" aria-label="床深 Y"><input type="number" id="n-bz" min="50" max="500" step="1" aria-label="高度 Z"></div>
-      </div>
-      <div class="group">
-        <h3>展示支架</h3>
-        <div class="row"><label class="check"><input type="checkbox" id="c-stand">启用展示支架（独立部件）</label></div>
-        <div class="row"><label for="s-s-type">支架类型</label><select id="s-s-type"><option value="shape">形状匹配（软膜 + 平台）</option><option value="post">打孔立柱（立柱 + 底板）</option></select></div>
-        <div id="stand-shape">
-        <div class="row"><label for="r-s-az">底面方位</label><input type="range" id="r-s-az" min="0" max="360" step="1"><output id="o-s-az"></output><span class="unit">°</span></div>
-        <div class="row"><label for="r-s-el">底面仰角</label><input type="range" id="r-s-el" min="-90" max="90" step="1"><output id="o-s-el"></output><span class="unit">°</span></div>
-        <div class="row"><label for="r-s-lift">底面位置</label><input type="range" id="r-s-lift" min="5" max="60" step="0.5"><output id="o-s-lift"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="s-s-axis">支架中心</label><select id="s-s-axis"><option value="com">重心</option><option value="mid">投影中心</option><option value="low">最低点</option></select></div>
-        <div class="row"><label for="r-s-ou">中心偏移 X</label><input type="range" id="r-s-ou" min="-40" max="40" step="0.5"><output id="o-s-ou"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-ov">中心偏移 Y</label><input type="range" id="r-s-ov" min="-40" max="40" step="0.5"><output id="o-s-ov"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-baseh">底座高度</label><input type="range" id="r-s-baseh" min="1" max="12" step="0.5"><output id="o-s-baseh"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-baser">底座半径</label><input type="range" id="r-s-baser" min="8" max="120" step="1"><output id="o-s-baser"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-stemd">支架直径</label><input type="range" id="r-s-stemd" min="2" max="40" step="1"><output id="o-s-stemd"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-sr">支撑面半径</label><input type="range" id="r-s-sr" min="5" max="100" step="1"><output id="o-s-sr"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-st">支撑面厚度</label><input type="range" id="r-s-st" min="1" max="10" step="0.5"><output id="o-s-st"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-plat">支撑面高度</label><input type="range" id="r-s-plat" min="0" max="100" step="0.1"><output id="o-s-plat"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-smooth">贴合平滑</label><input type="range" id="r-s-smooth" min="0" max="8" step="0.5"><output id="o-s-smooth"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-s-clr">配合间隙</label><input type="range" id="r-s-clr" min="0" max="1" step="0.05"><output id="o-s-clr"></output><span class="unit">mm</span></div>
+    <section class="tab" data-tab="stand" aria-label="支架">
+      <header class="domain-head">
+        <h2><span class="idx">04</span>支架</h2>
+        <p class="domain-desc">生成形状匹配的展示支架，作为独立打印件与装配体配合展示。</p>
+      </header>
+      <div class="tab-body">
+        <div class="group">
+          <h3>展示支架</h3>
+          <label class="check check-lg"><input type="checkbox" id="c-stand"><span>启用展示支架</span></label>
+          <p class="desc tight">与“连接”中的立柱底座相互独立，导出为单独 STL 部件。</p>
         </div>
-        <div id="stand-post" hidden>
-        <div class="row"><label for="r-pdia">立柱直径</label><input type="range" id="r-pdia" min="2" max="12" step="0.5"><output id="o-pdia"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-pdep">孔深</label><input type="range" id="r-pdep" min="1" max="8" step="0.5"><output id="o-pdep"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-pgap">孔壁间隙</label><input type="range" id="r-pgap" min="0" max="0.5" step="0.01"><output id="o-pgap"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-bdia">底板直径</label><input type="range" id="r-bdia" min="20" max="120" step="1"><output id="o-bdia"></output><span class="unit">mm</span></div>
-        <div class="row"><label for="r-bthk">底板厚度</label><input type="range" id="r-bthk" min="1" max="8" step="0.5"><output id="o-bthk"></output><span class="unit">mm</span></div>
+        <div class="group">
+          <h3>放置方向</h3>
+          <div class="row"><label for="r-s-az">底面方位</label><input type="range" id="r-s-az" min="0" max="360" step="1" value="0"><output id="o-s-az"></output><span class="unit">°</span></div>
+          <div class="row"><label for="r-s-el">底面仰角</label><input type="range" id="r-s-el" min="-90" max="90" step="1" value="90"><output id="o-s-el"></output><span class="unit">°</span></div>
+          <div class="row"><label for="r-s-lift">底面位置</label><input type="range" id="r-s-lift" min="5" max="60" step="0.5" value="15"><output id="o-s-lift"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="s-s-axis">支架中心</label><select id="s-s-axis"><option value="com">重心</option><option value="mid">投影中心</option><option value="low">最低点</option></select></div>
+          <div class="row"><label for="r-s-ou">中心偏移 X</label><input type="range" id="r-s-ou" min="-40" max="40" step="0.5" value="0"><output id="o-s-ou"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-s-ov">中心偏移 Y</label><input type="range" id="r-s-ov" min="-40" max="40" step="0.5" value="0"><output id="o-s-ov"></output><span class="unit">mm</span></div>
         </div>
-        <div class="btnrow"><button id="b-stand">导出支架 STL</button><button id="b-stand-view">底面视图</button></div>
+        <div class="group">
+          <h3>支撑面与贴合</h3>
+          <div class="row"><label for="r-s-plat">支撑面高度</label><input type="range" id="r-s-plat" min="0" max="100" step="0.1" value="50"><output id="o-s-plat"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-s-sr">支撑面半径</label><input type="range" id="r-s-sr" min="5" max="100" step="1" value="30"><output id="o-s-sr"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-s-st">支撑面厚度</label><input type="range" id="r-s-st" min="1" max="10" step="0.5" value="3"><output id="o-s-st"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-s-smooth">贴合平滑</label><input type="range" id="r-s-smooth" min="0" max="8" step="0.5" value="2"><output id="o-s-smooth"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-s-clr">配合间隙</label><input type="range" id="r-s-clr" min="0" max="1" step="0.05" value="0.35"><output id="o-s-clr"></output><span class="unit">mm</span></div>
+        </div>
+        <div class="group">
+          <h3>底座与立柱</h3>
+          <div class="row"><label for="r-s-baseh">底座高度</label><input type="range" id="r-s-baseh" min="1" max="12" step="0.5" value="3"><output id="o-s-baseh"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-s-baser">底座半径</label><input type="range" id="r-s-baser" min="8" max="120" step="1" value="34"><output id="o-s-baser"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-s-stemd">支架直径</label><input type="range" id="r-s-stemd" min="2" max="40" step="1" value="14"><output id="o-s-stemd"></output><span class="unit">mm</span></div>
+          <div class="btnrow"><button type="button" id="b-stand-view" title="从底面观察展示支架">底面视图</button></div>
+          <p class="hint info-box" id="stand-info" role="status" aria-live="polite"></p>
+        </div>
       </div>
-      <div class="group">
-        <h3>各部件尺寸</h3>
-        <table class="dims"><thead><tr><th>部件</th><th>X × Y × Z (mm)</th><th>体积</th><th>适配</th></tr></thead><tbody id="dims-body"></tbody></table>
-      </div>
-      <div class="group">
-        <h3>导出</h3>
-        <div class="btnrow" style="margin-top:0"><button id="b-stl-rec">受体 STL</button><button id="b-config2">磁铁位置</button></div>
-        <div class="btnrow" id="lig-export"></div>
-        <div class="btnrow"><button id="b-stl-a">A 半 STL</button><button id="b-stl-b">B 半 STL</button></div>
-        <div class="row" style="margin-top:8px"><label class="check"><input type="checkbox" id="c-facedown" checked>切面朝下导出（切面贴床、水平居中）</label></div>
+    </section>
+
+    <section class="tab" data-tab="output" aria-label="输出">
+      <header class="domain-head">
+        <h2><span class="idx">05</span>输出</h2>
+        <p class="domain-desc">检查各打印部件的尺寸与床面适配，并导出 STL 与磁铁位点清单。</p>
+      </header>
+      <div class="tab-body">
+        <div class="group">
+          <h3>打印机与喷嘴</h3>
+          <div class="row"><label for="s-printer">机型</label><select id="s-printer"></select></div>
+          <div class="row"><label for="s-nozzle">喷嘴</label><select id="s-nozzle"><option value="0.2">0.2 mm</option><option value="0.4" selected>0.4 mm</option><option value="0.6">0.6 mm</option></select></div>
+          <p class="hint" id="bed-hint"></p>
+          <div class="row bed-row" id="custom-bed" hidden>
+            <span class="row-label">自定义床面</span>
+            <input type="number" id="n-bx" min="50" max="500" step="1" aria-label="打印床宽度 X（mm）" title="床宽 X（mm）">
+            <input type="number" id="n-by" min="50" max="500" step="1" aria-label="打印床深度 Y（mm）" title="床深 Y（mm）">
+            <input type="number" id="n-bz" min="50" max="500" step="1" aria-label="打印床高度 Z（mm）" title="最大高度 Z（mm）">
+          </div>
+        </div>
+        <div class="group">
+          <h3>部件尺寸与适配</h3>
+          <table class="dims">
+            <thead><tr><th>部件</th><th>X × Y × Z (mm)</th><th>体积</th><th>适配</th></tr></thead>
+            <tbody id="dims-body"></tbody>
+          </table>
+          <p class="hint">“适配”按当前打印床尺寸检查；导出前请确认全部为 ✓。</p>
+        </div>
+        <div class="group">
+          <h3>导出打印件</h3>
+          <div class="export-group">
+            <div class="subhead">受体与拆分半件</div>
+            <div class="btn-grid">
+              <button type="button" id="b-stl-rec" title="导出完整受体 STL">受体 STL</button>
+              <button type="button" id="b-stl-a" title="导出 A 半 STL（需先启用拆分）">A 半 STL</button>
+              <button type="button" id="b-stl-b" title="导出 B 半 STL（需先启用拆分）">B 半 STL</button>
+            </div>
+            <label class="check export-check"><input type="checkbox" id="c-facedown" checked><span>切面朝下导出（切面贴床、水平居中）</span></label>
+            <p class="hint">适用于 A / B 半导出；启用立柱底座时按共用坐标导出，不做切面朝下变换。</p>
+          </div>
+          <div class="export-group">
+            <div class="subhead">配体</div>
+            <div class="btnrow flush" id="lig-export"></div>
+          </div>
+          <div class="export-group">
+            <div class="subhead">支架与底座</div>
+            <div class="btn-grid">
+              <button type="button" id="b-stand" title="导出展示支架 STL（需先启用展示支架）">展示支架 STL</button>
+              <button type="button" id="b-post-base" title="导出立柱底座 STL（需先启用立柱底座）">立柱底座 STL</button>
+            </div>
+          </div>
+          <div class="export-group">
+            <div class="subhead">数据清单</div>
+            <div class="btnrow flush">
+              <button type="button" id="b-mag-export" class="full" title="导出磁铁位置、朝向与极性清单（JSON）">导出磁铁位点</button>
+            </div>
+            <p class="hint">包含各磁铁的中心、轴向、直径、厚度与极性，供装配时核对。</p>
+          </div>
+        </div>
       </div>
     </section>
   </aside>
 
-  <footer class="statusbar">
+  <footer class="statusbar" aria-label="装配状态">
     <div class="cell"><i>比例</i><b id="st-scale">—</b></div>
     <div class="cell"><i>受体</i><b id="st-size">—</b></div>
     <div class="cell" id="st-clear-cell"><i>最小间隙</i><b id="st-clear">—</b></div>
     <div class="cell" id="st-mag-cell"><i>磁铁</i><b id="st-mag">—</b></div>
-    <div class="cell grow" id="st-msg"></div>
+    <div class="cell grow" id="st-msg" role="status" aria-live="polite"></div>
   </footer>
 </div>
 
-<script id="asm-data" type="application/octet-stream">__DATA__</script>
 <script>
 /*__APP__*/
 </script>

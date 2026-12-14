@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Bundle web/ into the single-file viewer.
+// Bundle web/ into the model-free single-file viewer.
 //
-//   node tools/build.mjs [--blob PATH] [--out PATH]
+//   node tools/build.mjs [--out PATH]
 //
 // esbuild bundles web/src/main.js (iife, minified, target es2020, everything inlined). The fonts
-// (base64 @font-face), web/styles.css, the bundle and the model data (base64) are substituted into
-// the placeholders of web/index.html. Python is not involved.
+// (base64 @font-face), web/styles.css and the bundle are substituted into the placeholders of
+// web/index.html. No model data is embedded: open the result and import a .blob (or drag it in),
+// or use `python3 -m asmfit serve` which serves the same build.
 import { build } from 'esbuild';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -20,9 +21,8 @@ const FONTS = [
 ];
 
 function usage() {
-  return 'usage: node tools/build.mjs [--blob PATH] [--out PATH]\n' +
-    '  --blob PATH  model bundle (default: out/model-data.blob; a missing default builds without data)\n' +
-    '  --out PATH   output file (default: assembly-viewer.html)';
+  return 'usage: node tools/build.mjs [--out PATH]\n' +
+    '  --out PATH   output file (default: dist/assembly-viewer.html)';
 }
 
 function parseArgs(argv) {
@@ -30,10 +30,10 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') { console.log(usage()); process.exit(0); }
-    if (arg !== '--blob' && arg !== '--out') throw new Error('unknown argument: ' + arg + '\n' + usage());
+    if (arg !== '--out') throw new Error('unknown argument: ' + arg + '\n' + usage());
     const value = argv[++i];
     if (!value) throw new Error(arg + ' needs a value');
-    args[arg.slice(2)] = value;
+    args.out = value;
   }
   return args;
 }
@@ -43,8 +43,7 @@ const escapeScript = (text) => text.replace(/<\/script/gi, '<\\/script');
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const outFile = args.out ? path.resolve(process.cwd(), args.out) : path.join(ROOT, 'assembly-viewer.html');
-  const blobFile = args.blob ? path.resolve(process.cwd(), args.blob) : path.join(ROOT, 'out', 'model-data.blob');
+  const outFile = args.out ? path.resolve(process.cwd(), args.out) : path.join(ROOT, 'dist', 'assembly-viewer.html');
 
   const template = await fs.readFile(path.join(ROOT, 'web', 'index.html'), 'utf8');
   const css = await fs.readFile(path.join(ROOT, 'web', 'styles.css'), 'utf8');
@@ -54,14 +53,6 @@ async function main() {
     const data = b64(await fs.readFile(path.join(ROOT, 'web', 'fonts', name)));
     faces.push("@font-face{font-family:'" + family + "';font-style:normal;font-weight:" + weight +
       ";font-display:swap;src:url(data:font/woff2;base64," + data + ") format('woff2');}");
-  }
-
-  let blob = '';
-  try {
-    blob = b64(await fs.readFile(blobFile));
-  } catch (err) {
-    if (args.blob) throw new Error('model bundle not found: ' + blobFile);
-    console.warn('warning: ' + path.relative(ROOT, blobFile) + ' not found; building without embedded model data');
   }
 
   const result = await build({
@@ -82,9 +73,11 @@ async function main() {
   const parts = [
     ['/*__FONTS__*/', faces.join('\n')],
     ['/*__CSS__*/', escapeScript(css)],
-    ['__DATA__', blob],
     ['/*__APP__*/', js],
   ];
+  if (template.includes('__DATA__') || /id=["']asm-data["']/.test(template)) {
+    throw new Error('template still contains embedded model data; the viewer no longer embeds a model');
+  }
   let html = template;
   for (const [marker, content] of parts) {
     if (html.split(marker).length !== 2) throw new Error('template marker ' + marker + ' must appear exactly once');
@@ -94,7 +87,7 @@ async function main() {
   await fs.mkdir(path.dirname(outFile), { recursive: true });
   await fs.writeFile(outFile, html);
   console.log('wrote ' + path.relative(ROOT, outFile) + ' (' + (html.length / 1e6).toFixed(2) + ' MB; bundle ' +
-    (js.length / 1024).toFixed(0) + ' kB' + (blob ? ', model data ' + (blob.length / 1e6).toFixed(2) + ' MB base64' : ', no model data') + ')');
+    (js.length / 1024).toFixed(0) + ' kB; model-free viewer)');
 }
 
 main().catch((err) => {

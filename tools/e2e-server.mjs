@@ -1,7 +1,8 @@
-// End-to-end test for the server-mode import form.
+// End-to-end test for the server-mode import form (model-free viewer, Round 2).
 //
-//   node tools/e2e-server.mjs [path/to/assembly-viewer.html] [path/to/model-data.blob] [path/to/multiligand.blob]
+//   node tools/e2e-server.mjs [dist/assembly-viewer.html] [single.blob] [multi.blob]
 //
+// Defaults: dist/assembly-viewer.html, tests/fixtures/6w63-x77.blob, tests/fixtures/multiligand.blob.
 // Starts tools/mock-server.mjs on a free port, drives the server import form in headless Chromium,
 // then checks the failure path (the mock is told to fail /api/prepare) leaves the previous model loaded.
 // With a third file (a bundle with several ligands) a second mock serves a two-row form.
@@ -10,11 +11,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
 import { startMockServer } from './mock-server.mjs';
 
-const html = path.resolve(process.argv[2] || 'assembly-viewer.html');
-const blob = path.resolve(process.argv[3] || 'out/model-data.blob');
-const multiBlob = process.argv[4] ? path.resolve(process.argv[4]) : null;
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const html = path.resolve(process.argv[2] || path.join(root, 'dist', 'assembly-viewer.html'));
+const blob = path.resolve(process.argv[3] || path.join(root, 'tests', 'fixtures', '6w63-x77.blob'));
+const multiArg = process.argv[4];
+const multiDefault = path.join(root, 'tests', 'fixtures', 'multiligand.blob');
+const multiBlob = multiArg === '' ? null : path.resolve(multiArg || (fs.existsSync(multiDefault) ? multiDefault : ''));
+const singleBlob = path.resolve(process.argv[3] || path.join(root, 'tests', 'fixtures', '6w63-x77.blob'));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-server-e2e-'));
 const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'asm-server-dl-'));
 let failed = 0;
@@ -27,22 +33,34 @@ fs.writeFileSync(recFile, 'HEADER mock receptor\nEND\n');
 fs.writeFileSync(ligFile, 'mock ligand\n');
 fs.writeFileSync(lig2File, 'mock ligand 2\n');
 
-async function chooseFiles(page) {
-  await (await page.$('#f-rec-model')).uploadFile(recFile);
-  await (await page.$('#f-lig-model')).uploadFile(ligFile);
-}
 async function typeNames(page, receptor, ligand) {
   await page.evaluate((r, l) => {
     document.getElementById('in-rec-name').value = r;
-    document.getElementById('in-lig-name').value = l;
+    const ligEl = document.getElementById('in-lig-name') || document.querySelector('#lig-rows .in-lig-name');
+    if (ligEl) ligEl.value = l;
   }, receptor, ligand);
 }
-// gzip(ASM1 | uint32 jsonLen | JSON meta | sections) -> meta
+// Normalise gzip(ASM1|ASM2 | uint32 jsonLen | JSON meta | sections) -> {format, receptor, ligands}
 function readBundleMeta(file) {
   const raw = zlib.gunzipSync(fs.readFileSync(file));
-  if (raw.toString('latin1', 0, 4) !== 'ASM1') throw new Error('not an ASM1 bundle');
+  const magic = raw.toString('latin1', 0, 4);
+  if (magic !== 'ASM1' && magic !== 'ASM2') throw new Error('not an ASM1/ASM2 bundle');
   const jsonLen = raw.readUInt32LE(4);
-  return JSON.parse(raw.subarray(8, 8 + jsonLen).toString());
+  const meta = JSON.parse(raw.subarray(8, 8 + jsonLen).toString());
+  if (magic === 'ASM2') {
+    const model = meta.model || {};
+    return {
+      format: 'asm2',
+      receptor: { name: (model.receptor && model.receptor.name) || '' },
+      ligands: (model.ligands || []).map((l) => ({ name: l.name, role: l.role || '' })),
+    };
+  }
+  const ligs = Array.isArray(meta.ligands) && meta.ligands.length ? meta.ligands : (meta.ligand ? [meta.ligand] : []);
+  return {
+    format: 'asm1',
+    receptor: { name: (meta.receptor && meta.receptor.name) || '' },
+    ligands: ligs.map((l) => ({ name: l.name, role: l.role || '' })),
+  };
 }
 
 async function waitFiles(re, count) {
@@ -63,9 +81,15 @@ async function open(browser, url, errors) {
   await page.setViewport({ width: 1440, height: 900 });
   watchErrors(page, errors);
   await page.goto(url, { waitUntil: 'load' });
-  await page.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+  // The viewer is model-free now: wait for the app + server form to be ready, not for a loaded model.
+  await page.waitForFunction(() => window.__asm && window.__asm.scene &&
+    document.getElementById('server-import-block') &&
+    !document.getElementById('server-import-block').hidden &&
+    document.getElementById('lig-rows') &&
+    document.getElementById('lig-rows').children.length >= 1, { timeout: 120000 });
   return page;
 }
+const ligFileSel = '#f-lig-model, #lig-rows .f-lig-model';
 
 let mock = null, mock2 = null, browser = null;
 try {
@@ -89,21 +113,28 @@ try {
   const ui = await page.evaluate(() => {
     const block = document.getElementById('server-import-block');
     const form = document.getElementById('server-import');
+    const welcome = document.getElementById('welcome');
     return {
       flag: window.__ASM_SERVER__ === true,
+      ready: window.__asm.ready,
       blockHidden: block.hidden,
       visible: !!form.offsetParent,
       heading: document.querySelector('.server-head').textContent.trim(),
       blobHidden: document.getElementById('b-blob').hidden,
       blobGroupHidden: document.getElementById('blob-import').hidden,
-      required: document.getElementById('f-rec-model').required && document.getElementById('f-lig-model').required,
+      welcomeHidden: welcome ? welcome.hidden : null,
+      welcomeImportHidden: document.getElementById('b-welcome-import') ? document.getElementById('b-welcome-import').hidden : null,
+      serverHintHidden: document.getElementById('welcome-server-hint') ? document.getElementById('welcome-server-hint').hidden : null,
+      serverHintText: document.getElementById('welcome-server-hint') ? document.getElementById('welcome-server-hint').textContent : '',
+      required: document.getElementById('f-rec-model').required && !!document.querySelector('#lig-rows .f-lig-model[required]'),
       rows: document.querySelectorAll('#lig-rows .lig-form').length,
       placeholder: document.getElementById('in-rec-name').placeholder,
       units: Array.from(document.querySelectorAll('#s-units option')).map((o) => o.value + ':' + o.textContent).join(','),
       button: document.getElementById('b-server-prepare').textContent.trim(),
     };
   });
-  check('server mode: form visible below the model heading', ui.flag && !ui.blockHidden && ui.visible && ui.heading.includes('导入受体 / 配体模型'), ui.heading);
+  check('server mode boots model-free with the upload form visible', ui.flag && ui.ready === false && !ui.blockHidden && ui.visible && ui.heading.includes('导入受体 / 配体模型'), ui.heading);
+  check('server mode welcome shows the server hint and hides the blob import action', ui.welcomeHidden === false && ui.welcomeImportHidden === true && ui.serverHintHidden === false && ui.serverHintText.includes('本地服务模式') && ui.ready === false, ui.serverHintText);
   check('server mode: .blob button in the DOM but hidden', ui.blobHidden && ui.blobGroupHidden);
   check('server mode: one ligand row, fields and units', ui.rows === 1 && ui.required && ui.placeholder === '默认取文件名' && ui.units === 'auto:自动,angstrom:Å,mm:mm' && ui.button === '生成并载入', ui.units + ' / ' + ui.button);
 
@@ -111,7 +142,8 @@ try {
   await page.waitForFunction(() => document.getElementById('server-status').textContent.includes('请选择受体模型和每个配体的模型文件'), { timeout: 5000 });
   check('missing files: status line asks for the files', true);
 
-  await chooseFiles(page);
+  await (await page.$('#f-rec-model')).uploadFile(recFile);
+  await (await page.$(ligFileSel)).uploadFile(ligFile);
   await typeNames(page, REC_NAME, LIG_NAME);
   await page.select('#s-units', 'angstrom');
   await page.click('#b-server-prepare');
@@ -119,10 +151,12 @@ try {
   const loaded = await page.evaluate(() => ({
     status: document.getElementById('server-status').textContent,
     state: document.getElementById('server-status').dataset.s,
-    receptor: window.__asm.META.receptor.name,
-    ligand: window.__asm.META.ligand.name,
-    n: window.__asm.LIGS.length,
+    receptor: window.__asm.model.receptor.name,
+    ligand: window.__asm.model.ligands[0].name,
+    n: window.__asm.model.ligands.length,
     ready: window.__asm.ready,
+    welcomeHidden: document.getElementById('welcome').hidden,
+    gizmoHidden: document.getElementById('gizmo-bar').hidden,
     partReceptor: document.getElementById('part-rec').textContent,
     buttonDisabled: document.getElementById('b-server-prepare').disabled,
   }));
@@ -132,6 +166,7 @@ try {
   check('server import: status line reports the loaded model',
     loaded.status.includes('已载入：' + REC_NAME + ' / ' + LIG_NAME) && loaded.status.includes('个顶点') && loaded.state === 'ok',
     loaded.status.slice(0, 70));
+  check('server import: loading hides the welcome overlay and shows the gizmo bar', loaded.ready === true && loaded.welcomeHidden === true && loaded.gizmoHidden === false, JSON.stringify({ welcomeHidden: loaded.welcomeHidden, gizmoHidden: loaded.gizmoHidden }));
   check('server import: labels follow the names and the button is usable again', loaded.partReceptor === '受体 ' + REC_NAME && loaded.buttonDisabled === false, loaded.partReceptor);
 
   const save = await page.evaluate(() => {
@@ -142,7 +177,7 @@ try {
   await page.click('#b-blob-save');
   const saved = await waitFiles(new RegExp('^model-data-' + REC_NAME + '\\.blob$'), 1);
   const savedMeta = readBundleMeta(path.join(dl, saved[0]));
-  check('server import: the saved file is the prepared bundle', savedMeta.format === 'asm1' && savedMeta.receptor.name === REC_NAME && savedMeta.ligand.name === LIG_NAME, savedMeta.receptor.name + ' / ' + savedMeta.ligand.name);
+  check('server import: the saved file is the prepared bundle', savedMeta.receptor.name === REC_NAME && savedMeta.ligands[0].name === LIG_NAME, savedMeta.format + ' ' + savedMeta.receptor.name + ' / ' + savedMeta.ligands[0].name);
   fs.renameSync(path.join(dl, saved[0]), path.join(dl, 'single.blob'));
   check('server import: no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 
@@ -150,25 +185,31 @@ try {
   mock.setFailPrepare(true);
   const errors2 = [];
   const page2 = await open(browser, mock.url, errors2);
-  const before = await page2.evaluate(() => ({ receptor: window.__asm.META.receptor.name, ligand: window.__asm.META.ligand.name }));
-  await chooseFiles(page2);
+  // load a model through the API first (the server-mode page has no .blob button) so we can
+  // verify that a failed prepare leaves the previously loaded model in place.
+  await page2.evaluate(async (b64) => { await window.__asm.loadBundle(b64); }, fs.readFileSync(singleBlob).toString('base64'));
+  await page2.waitForFunction(() => window.__asm.ready === true && document.getElementById('welcome').hidden === true, { timeout: 30000 });
+  const before = await page2.evaluate(() => ({ receptor: window.__asm.model.receptor.name, ligand: window.__asm.model.ligands[0].name }));
+  await (await page2.$('#f-rec-model')).uploadFile(recFile);
+  await (await page2.$(ligFileSel)).uploadFile(ligFile);
   await typeNames(page2, 'FailRec', 'FailLig');
   await page2.click('#b-server-prepare');
   await page2.waitForFunction(() => document.getElementById('server-status').textContent.includes('预处理失败'), { timeout: 120000 });
   const failedState = await page2.evaluate(() => ({
     status: document.getElementById('server-status').textContent,
     state: document.getElementById('server-status').dataset.s,
-    receptor: window.__asm.META.receptor.name,
-    ligand: window.__asm.META.ligand.name,
+    receptor: window.__asm.model.receptor.name,
+    ligand: window.__asm.model.ligands[0].name,
     ready: window.__asm.ready,
+    welcomeHidden: document.getElementById('welcome').hidden,
     message: document.getElementById('st-msg').textContent,
     buttonDisabled: document.getElementById('b-server-prepare').disabled,
     saveHidden: document.getElementById('blob-save').hidden,
     hintHidden: document.getElementById('blob-save-hint').hidden,
   }));
   check('prepare failure: error text in the status line (red)', failedState.status.includes('预处理失败') && failedState.state === 'err', failedState.status.slice(0, 60));
-  check('prepare failure: previous model stays loaded',
-    failedState.receptor === before.receptor && failedState.ligand === before.ligand && failedState.ready === true,
+  check('prepare failure: previous model stays loaded and the welcome stays hidden',
+    failedState.receptor === before.receptor && failedState.ligand === before.ligand && failedState.ready === true && failedState.welcomeHidden === true,
     failedState.receptor + ' / ' + failedState.ligand);
   check('prepare failure: flash message and button re-enabled', failedState.message.includes('预处理失败') && failedState.buttonDisabled === false, failedState.message.slice(0, 60));
   check('prepare failure: no stale save button', failedState.saveHidden && failedState.hintHidden);
@@ -179,18 +220,20 @@ try {
   mock.setAlignmentFound(false);
   const errors3 = [];
   const page3 = await open(browser, mock.url, errors3);
-  await chooseFiles(page3);
+  await (await page3.$('#f-rec-model')).uploadFile(recFile);
+  await (await page3.$(ligFileSel)).uploadFile(ligFile);
   await typeNames(page3, 'NoCopyRec', 'NoCopyLig');
   await page3.click('#b-server-prepare');
   await page3.waitForFunction(() => document.getElementById('server-status').textContent.includes('已载入'), { timeout: 120000 });
   const noCopy = await page3.evaluate(() => ({
     status: document.getElementById('server-status').textContent,
-    receptor: window.__asm.META.receptor.name,
+    receptor: window.__asm.model.receptor.name,
+    welcomeHidden: document.getElementById('welcome').hidden,
     saveHint: document.getElementById('blob-save-hint').textContent,
     saveHidden: document.getElementById('blob-save').hidden,
   }));
-  check('alignment not found: extra hint line in the status',
-    noCopy.status.includes('没有找到NoCopyLig的拷贝') && noCopy.status.includes('配体位姿') && noCopy.receptor === 'NoCopyRec',
+  check('alignment not found: extra hint line in the status and welcome hidden',
+    noCopy.status.includes('没有找到NoCopyLig的拷贝') && noCopy.status.includes('配体位姿') && noCopy.receptor === 'NoCopyRec' && noCopy.welcomeHidden === true,
     noCopy.status.slice(-40));
   check('alignment not found: its own bundle can be saved', !noCopy.saveHidden && noCopy.saveHint.startsWith('model-data-NoCopyRec.blob'), noCopy.saveHint);
   check('alignment not found: no console errors', errors3.length === 0, errors3.slice(0, 3).join(' | '));
@@ -221,13 +264,15 @@ try {
     await page4.click('#b-server-prepare');
     await page4.waitForFunction(() => document.getElementById('server-status').textContent.includes('已载入'), { timeout: 120000 });
     const two = await page4.evaluate(() => ({
-      names: window.__asm.LIGS.map((L) => L.meta.name), roles: window.__asm.LIGS.map((L) => L.meta.role),
+      names: window.__asm.model.ligands.map((l) => l.name),
+      roles: window.__asm.model.ligands.map((l) => l.role),
       status: document.getElementById('server-status').textContent,
+      welcomeHidden: document.getElementById('welcome').hidden,
       rows: document.querySelectorAll('#lig-list .lig-row').length,
     }));
     const sent = mock2.lastPrepare();
     check('two ligand rows: both ligands are loaded with their names and roles',
-      two.names.join() === 'MultiA,MultiB' && two.roles.join() === '药物,辅因子' && two.rows === 2 && two.status.includes('MultiA') && two.status.includes('MultiB'),
+      two.names.join() === 'MultiA,MultiB' && two.roles.join() === '药物,辅因子' && two.rows === 2 && two.status.includes('MultiA') && two.status.includes('MultiB') && two.welcomeHidden === true,
       two.names.join('/') + ' ' + two.roles.join('/'));
     check('two ligand rows: the request lists both ligands', sent && sent.ligands.length === 2 && sent.ligands[0].name === 'MultiA' && sent.ligands[1].role === '辅因子' && typeof sent.ligands[0].file === 'string', JSON.stringify(sent && sent.ligands.map((l) => [l.name, l.role])));
     const save2 = await page4.evaluate(() => ({ hidden: document.getElementById('blob-save').hidden, hint: document.getElementById('blob-save-hint').textContent }));
@@ -235,7 +280,7 @@ try {
     await page4.click('#b-blob-save');
     const saved2 = await waitFiles(/^model-data-MultiRec\.blob$/, 1);
     const meta2 = readBundleMeta(path.join(dl, saved2[0]));
-    check('two ligand rows: the saved bundle holds both ligands', meta2.receptor.name === 'MultiRec' && (meta2.ligands || []).map((l) => l.name).join() === 'MultiA,MultiB', (meta2.ligands || []).map((l) => l.name).join('/'));
+    check('two ligand rows: the saved bundle holds both ligands', meta2.receptor.name === 'MultiRec' && meta2.ligands.map((l) => l.name).join() === 'MultiA,MultiB', meta2.ligands.map((l) => l.name).join('/'));
     fs.renameSync(path.join(dl, saved2[0]), path.join(dl, 'multi.blob'));
     await (await rows[1].$('.b-del-lig')).click();
     const r2 = await rowState();

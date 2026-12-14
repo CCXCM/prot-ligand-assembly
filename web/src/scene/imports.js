@@ -1,40 +1,43 @@
-import * as THREE from 'three';
-import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
-import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { DEG } from '../domain/units.js';
 
-// ------------------------------------------------------------------ imported parts
-// Parse an STL / 3MF / OBJ file into a scene object, with the colour, dimensions and volume the UI needs.
-export async function loadImport(file, index) {
-  const buf = await file.arrayBuffer(), ext = file.name.split('.').pop().toLowerCase();
-  let obj;
-  if (ext === 'stl') {
-    let g = new STLLoader().parse(buf);
-    g.deleteAttribute('normal');
-    g = mergeVertices(g, 1e-4);
-    g.computeVertexNormals();
-    obj = new THREE.Mesh(g, null);
-  } else if (ext === '3mf') {
-    obj = new ThreeMFLoader().parse(buf);
-  } else if (ext === 'obj') {
-    obj = new OBJLoader().parse(new TextDecoder().decode(buf));
-  } else {
-    throw new Error('不支持的格式');
+// Imported STL / 3MF / OBJ objects living in state.session.imports; the scene only adds/removes and
+// applies their presentation transform (scale, position, rotation in degrees, visibility).
+export function createImportsView(ctx) {
+  const tracked = new Set();
+
+  function disposeObject(obj) {
+    ctx.scene.remove(obj);
+    obj.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+        else o.material.dispose();
+      }
+    });
   }
-  const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL((index * 0.37) % 1, 0.55, 0.62), roughness: 0.55, metalness: 0.05 });
-  let vol = 0;
-  obj.traverse((o) => {
-    if (!o.isMesh) return;
-    o.material = mat;
-    const p = o.geometry.attributes.position, ix = o.geometry.index, tri = ix ? ix.count : p.count;
-    for (let i = 0; i < tri; i += 3) {
-      const a = ix ? ix.getX(i) : i, b = ix ? ix.getX(i + 1) : i + 1, c = ix ? ix.getX(i + 2) : i + 2;
-      const ax = p.getX(a), ay = p.getY(a), az = p.getZ(a), bx = p.getX(b), by = p.getY(b), bz = p.getZ(b), cx = p.getX(c), cy = p.getY(c), cz = p.getZ(c);
-      vol += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
-    }
-  });
-  obj.updateMatrixWorld(true);
-  const dims = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3()).toArray();
-  return { obj, dims, volume: Math.abs(vol) };
+
+  return {
+    sync(app, state, derived, runtime, runtimeChanged) {
+      const imports = (state.session && state.session.imports) || [];
+      const present = new Set(imports);
+      for (const obj of Array.from(tracked)) {
+        if (!present.has(obj)) {
+          disposeObject(obj);
+          tracked.delete(obj);
+        }
+      }
+      for (const im of imports) {
+        if (!im.obj) continue;
+        if (!tracked.has(im.obj)) {
+          tracked.add(im.obj);
+          ctx.scene.add(im.obj);
+        }
+        im.obj.scale.setScalar(im.k);
+        im.obj.position.set(im.t[0], im.t[1], im.t[2]);
+        im.obj.rotation.set(im.r[0] * DEG, im.r[1] * DEG, im.r[2] * DEG);
+        im.obj.visible = im.visible !== false;
+      }
+      if (runtimeChanged || imports.length) ctx.requestRender();
+    },
+  };
 }

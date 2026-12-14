@@ -6,10 +6,11 @@
 // It serves the built viewer with <script>window.__ASM_SERVER__ = true;</script> inserted before
 // </body>, implements /api/health, /api/upload, /api/prepare and /api/blob/<id>, and rewrites the
 // receptor / ligand names in the served bundle to the names of the prepare request (so the test can
-// prove the names travel through the server). Test control: GET /api/mock/fail?on=1 makes
-// /api/prepare answer {ok: false, error: ...}; GET /api/mock/align?on=0 reports
-// summary.alignment_found = false (for the extra status line). /api/prepare takes ligands: [{file, name,
-// role, licorice}] (or the single-ligand fields); names and roles are written into the served bundle.
+// prove the names travel through the server). Both ASM1 and ASM2 input bundles are supported and
+// re-sealed in their original format. Test control: GET /api/mock/fail?on=1 makes /api/prepare answer
+// {ok: false, error: ...}; GET /api/mock/align?on=0 reports summary.alignment_found = false.
+// /api/prepare takes ligands: [{file, name, role, licorice}] (or the single-ligand fields); names and
+// roles are written into the served bundle.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import zlib from 'node:zlib';
@@ -48,34 +49,95 @@ function sendJson(res, status, value) {
   res.end(body);
 }
 
-// Parse gzip(ASM1 | uint32 jsonLen | JSON meta | binary sections) without touching the sections.
+// Parse gzip(ASM1|ASM2 | uint32 jsonLen | JSON meta | binary sections) without touching the sections.
 function readBundle(buf) {
   let raw;
   try { raw = zlib.gunzipSync(buf); } catch (err) { return null; }
-  if (raw.length < 8 || raw.toString('latin1', 0, 4) !== 'ASM1') return null;
+  if (raw.length < 8) return null;
+  const magic = raw.toString('latin1', 0, 4);
+  if (magic !== 'ASM1' && magic !== 'ASM2') return null;
   const jsonLen = raw.readUInt32LE(4);
   if (jsonLen < 2 || 8 + jsonLen > raw.length) return null;
   try {
     const meta = JSON.parse(raw.subarray(8, 8 + jsonLen).toString());
-    return { meta, binary: raw.subarray(8 + jsonLen) };
+    return { magic, meta, binary: raw.subarray(8 + jsonLen) };
   } catch (err) {
     return null;
   }
 }
 
-function sealBundle(meta, binary) {
+function sealBundle(meta, binary, magic) {
   const json = Buffer.from(JSON.stringify(meta));
   const pad = (8 - (json.length % 8)) % 8;
   const metaPadded = Buffer.concat([json, Buffer.alloc(pad, 0x20)]);
   const prefix = Buffer.alloc(8);
-  prefix.write('ASM1', 0, 'latin1');
+  prefix.write(magic, 0, 'latin1');
   prefix.writeUInt32LE(metaPadded.length, 4);
-  return zlib.gzipSync(Buffer.concat([prefix, metaPadded, binary]));
+  return zlib.gzipSync(Buffer.concat([prefix, metaPadded, binary]), { mtime: 0 });
 }
 
 function blobFilename(receptorName) {
   const stem = String(receptorName || '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+|[._-]+$/g, '').slice(0, 96);
   return stem ? 'model-data-' + stem + '.blob' : 'model-data.blob';
+}
+
+// Normalise the metadata shape of either format into the parts/summary fields the server reports.
+function describeBundle(meta, magic) {
+  if (magic === 'ASM2') {
+    const model = meta.model || {};
+    const analysis = meta.analysis || {};
+    const parts = Array.isArray(model.ligands) ? model.ligands : [];
+    const geom = (part) => (part && part.geometry) || part || {};
+    const alignments = Array.isArray(analysis.alignments) ? analysis.alignments : [];
+    const fits = Array.isArray(analysis.fits) ? analysis.fits : [];
+    const presets = Array.isArray(analysis.split_presets) ? analysis.split_presets : [];
+    const receptor = { name: (model.receptor && model.receptor.name) || '', geometry: geom(model.receptor) };
+    return {
+      receptor,
+      parts: parts.map((part, k) => ({
+        name: part.name,
+        role: part.role || '',
+        geometry: geom(part),
+        alignment: part.alignment || alignments[k] || { found: false },
+        fit: part.fit || fits[k] || null,
+      })),
+      presets,
+      setReceptorName(out, name) { if (out.model && out.model.receptor) out.model.receptor.name = name; },
+      setLigandNames(out, ligs) {
+        if (!out.model || !Array.isArray(out.model.ligands)) return;
+        out.model.ligands = out.model.ligands.map((part, k) => (ligs[k]
+          ? { ...part, name: ligs[k].name, role: ligs[k].role || part.role || '' } : part));
+      },
+    };
+  }
+  const parts = Array.isArray(meta.ligands) && meta.ligands.length ? meta.ligands : (meta.ligand ? [meta.ligand] : []);
+  const presets = Array.isArray(meta.split_presets) ? meta.split_presets : [];
+  return {
+    receptor: { name: (meta.receptor && meta.receptor.name) || '', geometry: meta.receptor || {} },
+    parts: parts.map((part, k) => ({
+      name: part.name,
+      role: part.role || '',
+      geometry: part,
+      alignment: part.alignment || (k === 0 ? meta.alignment : null) || { found: false },
+      fit: part.fit || (k === 0 ? meta.fit : null) || null,
+    })),
+    presets,
+    setReceptorName(out, name) { if (out.receptor) out.receptor.name = name; },
+    setLigandNames(out, ligs) {
+      if (Array.isArray(out.ligands)) out.ligands = out.ligands.map((part, k) => (ligs[k] ? Object.assign({}, part, { name: ligs[k].name, role: ligs[k].role || part.role || '' }) : part));
+      else if (out.ligand && ligs[0]) out.ligand = Object.assign({}, out.ligand, { name: ligs[0].name });
+    },
+  };
+}
+
+function partSummary(part) {
+  const g = part.geometry || {};
+  return {
+    name: part.name,
+    nVerts: g.nVerts != null ? g.nVerts : null,
+    nTris: g.nTris != null ? g.nTris : null,
+    size: g.size || null,
+  };
 }
 
 export async function startMockServer({ port = 0, htmlPath, blobPath }) {
@@ -85,6 +147,7 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
   const blobBytes = await fs.readFile(blobPath);
   const base = readBundle(blobBytes);
   const meta = base ? base.meta : {};
+  const desc = describeBundle(meta, base ? base.magic : 'ASM1');
   const uploads = new Map();
   const prepared = new Map();
   let failPrepare = false;
@@ -165,13 +228,14 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
         // Names default to the uploaded file names, exactly as the real server is expected to do.
         const receptorName = body.receptor_name || receptor.name;
         const ligs = wanted.map((l, k) => ({ name: (l && l.name) || files[k].name, role: (l && l.role) || '', file: files[k] }));
-        const parts = Array.isArray(meta.ligands) ? meta.ligands : [meta.ligand].filter(Boolean);
-        const aligned = (k) => (alignmentFound === null ? !!(parts[k] && parts[k].alignment && parts[k].alignment.found) : alignmentFound);
-        const clear = (k) => (parts[k] && parts[k].fit ? parts[k].fit.ligand_min_clearance : null);
-        const out = Object.assign({}, meta, { receptor: Object.assign({}, meta.receptor, { name: receptorName }) });
-        if (meta.ligand) out.ligand = Object.assign({}, meta.ligand, { name: ligs[0].name });
-        if (Array.isArray(meta.ligands)) out.ligands = meta.ligands.map((p, k) => (ligs[k] ? Object.assign({}, p, { name: ligs[k].name, role: ligs[k].role || p.role || '' }) : p));
-        const served = base ? sealBundle(out, base.binary) : blobBytes;
+        const aligned = (k) => (alignmentFound === null ? !!(desc.parts[k] && desc.parts[k].alignment && desc.parts[k].alignment.found) : alignmentFound);
+        const clear = (k) => (desc.parts[k] && desc.parts[k].fit ? desc.parts[k].fit.ligand_min_clearance : null);
+        const out = JSON.parse(JSON.stringify(meta));
+        if (base) {
+          desc.setReceptorName(out, receptorName);
+          desc.setLigandNames(out, ligs);
+        }
+        const served = base ? sealBundle(out, base.binary, base.magic) : blobBytes;
         const filename = blobFilename(receptorName);
         const blobId = crypto.randomBytes(8).toString('hex');
         prepared.set(blobId, { data: served, filename });
@@ -183,22 +247,18 @@ export async function startMockServer({ port = 0, htmlPath, blobPath }) {
           summary: {
             receptor: {
               name: receptorName,
-              nVerts: meta.receptor ? meta.receptor.nVerts : null,
-              nTris: meta.receptor ? meta.receptor.nTris : null,
+              nVerts: desc.receptor.geometry.nVerts != null ? desc.receptor.geometry.nVerts : null,
+              nTris: desc.receptor.geometry.nTris != null ? desc.receptor.geometry.nTris : null,
               size: receptor.data.length,
             },
-            ligand: {
-              name: ligs[0].name,
-              nVerts: parts[0] ? parts[0].nVerts : null,
-              nTris: parts[0] ? parts[0].nTris : null,
-              size: ligs[0].file.data.length,
-            },
+            ligand: desc.parts[0] ? { name: ligs[0].name, nVerts: desc.parts[0].geometry.nVerts != null ? desc.parts[0].geometry.nVerts : null, nTris: desc.parts[0].geometry.nTris != null ? desc.parts[0].geometry.nTris : null, size: ligs[0].file.data.length } : null,
             alignment_found: aligned(0),
             min_clearance: clear(0),
-            split_presets: Array.isArray(meta.split_presets) ? meta.split_presets.length : 0,
+            split_presets: desc.presets.length,
             ligands: ligs.map((l, k) => ({
               name: l.name, role: l.role,
-              nVerts: parts[k] ? parts[k].nVerts : null, nTris: parts[k] ? parts[k].nTris : null,
+              nVerts: desc.parts[k] && desc.parts[k].geometry.nVerts != null ? desc.parts[k].geometry.nVerts : null,
+              nTris: desc.parts[k] && desc.parts[k].geometry.nTris != null ? desc.parts[k].geometry.nTris : null,
               size: l.file.data.length, alignment_found: aligned(k), min_clearance: clear(k),
             })),
           },

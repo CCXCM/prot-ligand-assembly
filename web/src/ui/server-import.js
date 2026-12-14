@@ -1,8 +1,7 @@
-// Server mode: upload a receptor and one or more ligands, ask the local server to prepare a bundle, then
-// load it through the normal loadBundle() path. Only initialised when window.__ASM_SERVER__ is set.
+// Server mode: upload receptor and ligand files to /api/upload, call /api/prepare, then load the
+// prepared bundle through the normal app.actions.loadBundle path. Only initialised when
+// window.__ASM_SERVER__ is set, but forgetBlob() is always safe to call on model reset.
 import { $, flash } from './dom.js';
-import { hooks } from '../core/ctx.js';
-import { loadBundle } from './loader.js';
 
 const STATUS = {
   receptor: '正在上传受体模型…',
@@ -82,7 +81,7 @@ function rememberBlob(data) {
 }
 
 // Hidden again whenever another model is loaded, so the button always matches what is on screen.
-function forgetBlob() {
+export function forgetBlob() {
   saved = null;
   const row = $('#blob-save'), hint = $('#blob-save-hint'), button = $('#b-blob-save');
   if (row) row.hidden = true;
@@ -120,63 +119,7 @@ function addLigandRow() {
   renumber();
 }
 
-async function prepare(ev) {
-  ev.preventDefault();
-  const button = $('#b-server-prepare');
-  if (button.disabled) return;
-  const receptorFile = $('#f-rec-model').files[0];
-  const rows = Array.from($('#lig-rows').children).map((r) => ({
-    file: r.querySelector('.f-lig-model').files[0],
-    name: nameOrNull(r.querySelector('.in-lig-name').value),
-    role: nameOrNull(r.querySelector('.in-lig-role').value),
-  }));
-  if (!receptorFile || rows.some((r) => !r.file)) {
-    setStatus('请选择受体模型和每个配体的模型文件', 'err');
-    return;
-  }
-  button.disabled = true;
-  try {
-    setStatus(STATUS.receptor, 'busy');
-    const receptor = await upload(receptorFile);
-    const ligands = [];
-    for (let i = 0; i < rows.length; i++) {
-      setStatus('正在上传配体 ' + (rows.length > 1 ? i + 1 : '') + ' 模型…', 'busy');
-      ligands.push({ file: await upload(rows[i].file), name: rows[i].name, role: rows[i].role });
-    }
-    setStatus(STATUS.prepare, 'busy');
-    const data = await fetchJson('/api/prepare', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        receptor,
-        ligands,
-        receptor_name: nameOrNull($('#in-rec-name').value),
-        units: $('#s-units').value || 'auto',
-        h: 0.5,
-        clearance: 0.2,
-      }),
-    });
-    if (!data || data.ok !== true) throw new Error(data && data.error ? String(data.error) : '服务器预处理失败');
-    if (typeof data.blob !== 'string' || !data.blob) throw new Error('服务器没有返回模型数据地址');
-    setStatus(STATUS.load, 'busy');
-    const meta = await loadBundle(await fetchBlob(data.blob));
-    const ligs = meta.ligands, placed = (data.summary && data.summary.ligands) || [];
-    let text = '已载入：' + meta.receptor.name + ' / ' + ligs.map((l) => l.name).join('、') +
-      '\n受体 ' + meta.receptor.nVerts + ' 个顶点；' + ligs.map((l) => l.name + ' ' + l.nVerts + ' 个顶点').join('，');
-    const loose = ligs.filter((l, k) => placed[k] && placed[k].alignment_found === false).map((l) => l.name);
-    if (loose.length) text += '\n受体文件中没有找到' + loose.join('、') + '的拷贝，按原坐标放置，请用“配体位姿”滑块调整';
-    setStatus(text, 'ok');
-    rememberBlob(data);
-  } catch (err) {
-    console.warn(err);
-    fail(err && err.message ? err.message : String(err));
-  } finally {
-    button.disabled = false;
-  }
-}
-
-// Wire the server form; called from main.js once window.__ASM_SERVER__ is known to be set.
-export function initServerImport() {
+export function initServerImport(app, ctx) {
   const block = $('#server-import-block'), form = $('#server-import');
   if (!block || !form || block.dataset.ready === '1') return;
   block.dataset.ready = '1';
@@ -184,8 +127,67 @@ export function initServerImport() {
   $('#b-blob').hidden = true;
   $('#blob-import').hidden = true;
   block.hidden = false;
-  const reset = hooks.sessionReset;
-  hooks.sessionReset = () => { reset(); forgetBlob(); };
+  const welcomeImport = $('#b-welcome-import');
+  if (welcomeImport) welcomeImport.hidden = true;
+  const welcomeHint = $('#welcome-server-hint');
+  if (welcomeHint) welcomeHint.hidden = false;
+
+  async function prepare(ev) {
+    ev.preventDefault();
+    const button = $('#b-server-prepare');
+    if (button.disabled) return;
+    const receptorFile = $('#f-rec-model').files[0];
+    const rows = Array.from($('#lig-rows').children).map((r) => ({
+      file: r.querySelector('.f-lig-model').files[0],
+      name: nameOrNull(r.querySelector('.in-lig-name').value),
+      role: nameOrNull(r.querySelector('.in-lig-role').value),
+    }));
+    if (!receptorFile || rows.some((r) => !r.file)) {
+      setStatus('请选择受体模型和每个配体的模型文件', 'err');
+      return;
+    }
+    button.disabled = true;
+    try {
+      setStatus(STATUS.receptor, 'busy');
+      const receptor = await upload(receptorFile);
+      const ligands = [];
+      for (let i = 0; i < rows.length; i++) {
+        setStatus('正在上传配体 ' + (rows.length > 1 ? i + 1 : '') + ' 模型…', 'busy');
+        ligands.push({ file: await upload(rows[i].file), name: rows[i].name, role: rows[i].role });
+      }
+      setStatus(STATUS.prepare, 'busy');
+      const data = await fetchJson('/api/prepare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          receptor,
+          ligands,
+          receptor_name: nameOrNull($('#in-rec-name').value),
+          units: $('#s-units').value || 'auto',
+          h: 0.5,
+          clearance: 0.2,
+        }),
+      });
+      if (!data || data.ok !== true) throw new Error(data && data.error ? String(data.error) : '服务器预处理失败');
+      if (typeof data.blob !== 'string' || !data.blob) throw new Error('服务器没有返回模型数据地址');
+      setStatus(STATUS.load, 'busy');
+      const model = await ctx.loadModel(await fetchBlob(data.blob));
+      const modelLigs = model.ligands || [];
+      const placed = (data.summary && data.summary.ligands) || [];
+      const rn = model.receptor && model.receptor.name != null ? String(model.receptor.name) : '受体';
+      let text = '已载入：' + rn + ' / ' + modelLigs.map((l) => l.name).join('、') +
+        '\n受体 ' + model.receptor.nVerts + ' 个顶点；' + modelLigs.map((l) => l.name + ' ' + l.nVerts + ' 个顶点').join('，');
+      const loose = modelLigs.filter((l, k) => placed[k] && placed[k].alignment_found === false).map((l) => l.name);
+      if (loose.length) text += '\n受体文件中没有找到' + loose.join('、') + '的拷贝，按原坐标放置，请用“配体位姿”滑块调整';
+      setStatus(text, 'ok');
+      rememberBlob(data);
+    } catch (err) {
+      fail(err && err.message ? err.message : String(err));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   $('#b-blob-save').addEventListener('click', saveBlob);
   addLigandRow();
   $('#b-add-lig').addEventListener('click', addLigandRow);
@@ -196,9 +198,5 @@ export function initServerImport() {
     renumber();
   });
   form.addEventListener('submit', prepare);
-  // If the build has no embedded model, point the overlay at this form instead of the .blob button.
-  const fatal = $('#fatal');
-  if (fatal && !fatal.hidden && fatal.classList.contains('info')) {
-    fatal.innerHTML = '<b>没有嵌入模型数据</b>三维视图需要模型数据才能显示。请用左侧的“导入受体 / 配体模型”表单上传文件。';
-  }
+  void app;
 }
