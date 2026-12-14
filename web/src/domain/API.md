@@ -7,7 +7,8 @@ All old numerical algorithms were ported 1:1 from `web/src/core/`.
 ## Domain modules
 
 - `domain/units.js` — `DEG, clamp, smooth, num, sgn, slug, V3, AX, mm(a, scale), aa(m, scale), toVector3, toArray3, normalizeArray3`.
-- `domain/palette.js` — `COLORS` (receptor/ligand clearance ramp and ligand tints), `FRAGMENT_COLOR = '#ff7a45'`.
+- `domain/palette.js` — `COLORS` (receptor/ligand clearance ramp, ligand tints and `COLORS.mono` neutral
+  sculpt colour for the `mono` view colour mode), `FRAGMENT_COLOR = '#ff7a45'`.
 - `domain/model/bundle.js` — `async decodeBundle(input)` accepts base64 string / ArrayBuffer / TypedArray,
   handles ASM1 and ASM2, returns `{ model, sections }`. `model` is flattened:
   `{ format:'asm1'|'asm2', units:'angstrom', receptor, ligands[], cavity, splitPresets[], extra }`; part fields:
@@ -28,8 +29,49 @@ All old numerical algorithms were ported 1:1 from `web/src/core/`.
 - `domain/model/sdf.js` — `class SDF { at(x,y,z), grad(x,y,z,out) }`.
 - `domain/model/geometry.js` — `geometryFrom(quantized, bbox, idx)` -> indexed `THREE.BufferGeometry`.
 - `domain/fit/fit.js` — `ligSdfAt(lig, ligState, scale, x,y,z)`, `updatePose(lig, ligState, scale)`,
-  `fitLigand(...)`, `colorLigand(...)`, `updateFit(runtime, state)` -> fit stats,
-  `solveFitPlan(runtime, state, mode)` (does not mutate state; returns final offsets/stats).
+  `fitLigand(...)`, `resolveColorMode(view)` (`clearance`/`part`/`mono` from `view.colorMode`; invalid or
+  missing defaults to `clearance`; `showColor` is ignored completely), `colorLigand(lig, receptor, scale, target,
+  pocketOffset, colorMode, clearanceOverride?)` (colorMode string only; override is an adjusted signed clearance
+  array in Å), `updateFit(runtime, state)` -> `{ minClear, tight, contact, buried, ligands, trim }`,
+  `solveFitPlan(runtime, state, mode)` (does not mutate state; temp fit includes trim; returns final offsets/stats).
+  With trim disabled `updateFit` runs the exact legacy pipeline (bit-identical positions/normals/colors/stats),
+  cancels `runtime.trimCorrection` (sets null) and restores receptor normals after a previous trim pass.
+  Color modes: `clearance` heat-map, `part` receptor neutral + ligand tint, `mono` both `COLORS.mono`.
+- `domain/fit/trim.js` — local trim deformation. Constants: `TRIM_DEFAULTS={enabled:false,receptorShare:0.5,fillet:1.5}`,
+  `TRIM_FILTER_ITERATIONS_CAP=12`, `TRIM_SAFETY_MM=0.12`, `TRIM_STATS_MARGIN_MM=0.10` (receptor colour margin). Exports
+  `buildAdjacency(geo)` (CSR unique mesh edges + `avgEdge`), `getAdjacency(entity)` (cached on
+  `entity.trimAdjacency` keyed by geometry), `smoothingIterations(filletMm, avgEdgeMm)`, `diffuseField(raw,
+  adjacency, iterations)` (graph diffusion with obstacle `u >= raw`), `trimCorrectionAt(runtime,x,y,z)` and
+  `applyTrim(runtime, state, ligSdfAt?)` -> `{ active, receptorShare, fillet, receptorVertices, ligandVertices,
+  maxReceptorMm, maxLigandMm, receptorClearance, ligandClearance }`.
+  Algorithm: computes fitted base positions/normals; `targetA = aa(fit.target, scale) +
+  max(aa(TRIM_SAFETY_MM, scale), TRIM_SAFETY_MM)` (safety margin so real mesh clearance clears the target);
+  raw ligand displacement solves `rec.sdf(p - d*nL) + dR = clL + (1-share)*needL` along the inward fitted
+  normal, raw receptor displacement solves `ligSdfAt(ligand, fitState, scale, q - d*nR) = clR + share*needR`
+  along the inward receptor normal (bisection with bracket expansion and linear fallback; receptor raw is
+  per-vertex max over ligands); then fillet graph diffusion with obstacle `u >= raw`, displacement along
+  inward normals, and rendered vertex normals recomputed from deformed triangles (base `normals` untouched).
+  Receptor correction field: `runtime.trimCorrection = { origin:[x,y,z], h, dims:[nx,ny,nz], values:Float32Array }`
+  aligned with `runtime.receptor.sdf` grid (`origin/h/dims` equal the receptor SDF origin/h/dims; values length
+  `nx*ny*nz`, Å), built by trilinear splatting the receptor vertex displacements along each moved normal
+  segment then local normalized diffusion; while trim is active it is always an object (all-zero values when
+  receptorShare is 0 / no receptor vertex moves) and is `null` when trim is disabled/inactive and cleared on
+  disable. `trimCorrectionAt(runtime,x,y,z)` trilinearly samples that grid and
+  returns a non-negative Å correction to add to the original receptor SDF: effective trimmed receptor SDF =
+  `runtime.receptor.sdf.at(x,y,z) + aa(fit.pocketOffset, scale) + trimCorrectionAt(runtime,x,y,z)` (the pocket
+  offset is still added separately, as before); it returns 0 when inactive/disabled, outside the grid, or when
+  there is no correction. For dowel SDF export, use the same additive correction with the raw receptor SDF
+  value and pocket offset.
+  Conservative stats/colours: a per-ligand internal correction field is built analogously on the ligand SDF
+  grid. For each ligand vertex, `approx = rec.sdf.at(trimmedLigandPos) + dR + trimCorrectionAt(runtime,
+  trimmedLigandPos)`. If the vertex is trim-affected (`uL > 0 || trimCorrectionAt > 0`), reported clearance is
+  `min(approx, fit.target/scale)`: when the approximation exceeds the fit target it is capped at the target in
+  Å, otherwise the conservative approximation is kept. Unaffected vertices keep `approx` as the raw clearance
+  unchanged (so non-interfering ligands keep their exact raw stats). `TRIM_STATS_MARGIN_MM` (0.10) is still
+  used for receptor clearance colours, which remain conservative: effective trimmed-ligand SDF
+  (`evalEffectiveLigSdf` = original `ligSdfAt` at the trimmed receptor vertex + scale * ligand correction
+  field) minus `max(aa(TRIM_STATS_MARGIN_MM, scale), TRIM_STATS_MARGIN_MM)`. `derived.fit.trim` summary shape:
+  `{ active, receptorShare, fillet, receptorVertices, ligandVertices, maxReceptorMm, maxLigandMm }`.
 - `domain/split/split.js` — `splitN(split)`, `splitCenter(runtime, selectedLigand)`, `splitAnchor(split, center)`,
   `splitD(split, center, scale)`, `planeBasis(n)`, `volumeFraction(insideSamples, n, d)`,
   `normalAngles(n)` / `setSplitNormal(n)` -> `{az, el}`,
@@ -73,33 +115,50 @@ All old numerical algorithms were ported 1:1 from `web/src/core/`.
 
 ## App layer
 
-- `app/state.js` — `createInitialState(nLigands=0)` (RFC section 5 defaults + Round-2 additions
+- `app/state.js` — `createInitialState(nLigands=0)` (RFC v2/round2 defaults + Round-3 additions:
+  `project.fit.trim={enabled:false,receptorShare:0.5,fillet:1.5}`, `connectors.dowel` adds
+  `az:0, el:90, axis:'com', offU:0, offV:0`, `view.colorMode='clearance'` (`showColor` removed),
+  `view.projection='perspective'`, `view.autoRotate=false`, `session.panel='import'`, plus Round-2
   `view.highlightFragments=false`, `session.gizmoMode='translate'`, `session.showGizmo=true`),
   `defaultLigandFit()`, `PROJECT_FORMAT`, `PROJECT_VERSION`, `PROJECT_FILENAME`.
 - `app/store.js` — `createStore(initial)` -> `{ getState, subscribe(fn -> state,changed), update(changed, mutator), replace(next, changed=['all']) }`.
 - `app/runtime.js` — `createRuntime(model, sections)`: receptor/ligand `geo` (position/normal/color attributes + index),
   `base` original positions, `normals` original normals, `positions` same array as geo position, `colors` same as geo color,
   `clearance`, `sdf`, `lo/hi/center/radius`, ligand `c`, `poseR/poseT/poseQ`, `tint`, cavity, `insideSamples`.
+  `runtime.trimCorrection` is created/updated by active trim (`{origin,h,dims,values}` aligned with the
+  receptor SDF grid, zero-valued when receptorShare is 0) and set to null when trim is disabled/inactive.
 - `app/derive.js` — `createDeriver()` with `reset(runtime)`, `update(state, changed)` -> derived snapshot,
   `fragments(state, side)` lazy and `ensureFragments(state)` (compute/refresh both sides, cached by key).
-  Dependency-key caches: fit (fit slice + showColor), split, magnet checks (seated/check cached without
-  view.explode; display world transform rebuilt each update), stand, dowel, outputs, lazy fragments.
+  Dependency-key caches: fit (fit slice + trim + `view.colorMode`; `showColor` is ignored), split, magnet
+  checks (seated/check cached without view.explode; display world transform rebuilt each update), stand
+  (augmented with trim), dowel (new orientation fields + trim), outputs, lazy fragments keyed by generation,
+  split plane/anchor/selection, fit scale/target/pocketOffset, trim fields, and every ligand
+  `{scale, offset, pose.t, pose.r}` so `ensureFragments` invalidates on any ligand fit change.
   View-only changes (e.g. showBed) reuse cached plans/outputs. `derived.magnets[]` entries now include
   `seatedPos`/`seatedAxis` (no B explode) alongside display `worldPos`/`worldAxis`.
 - `app/project.js` — `buildProjectDocument(state, runtime)` (magnet serialization uses seated world
-  positions/axes), `applyProjectDocument(state, runtime, data)` (v2 or old `asm-config-1` migration;
-  returns new state, validation throws Chinese Errors; v2 ligand entries are matched by name with consumed
-  tracking, preferring entry k then first unused same-name entry, else unused entry k), `migrateConfigV1(cfg, model)`.
-- `app/actions.js` — `createActions(app)`: `loadBundle(input)`, `selectLigand(k)`, `resetFit()`, `solveFit(mode)`,
-  `setSplitPreset(name|x|y|z|flip)`, `flipSplit()`, `addPlanePair(point)`, `addSurfaceMagnet(hit)`, `removeMagnet(id)`,
-  `toggleMagnetPole(id)`, `setMagnetPick(mode)` (toggle), `setPick(mode)` (raw set/null),
-  `applyProjectDocument(data)`, `buildProjectDocument()`, `exportProject()` ->
-  `{ filename:'asm-project.json', mime, json, document, blob }`, `importFiles(...files)` -> result array.
+  positions/axes; writes `fit.trim {enabled,receptor_share,fillet_mm}` and dowel
+  `az_deg,el_deg,axis,offset_u_mm,offset_v_mm`), `applyProjectDocument(state, runtime, data)` (v2 or old
+  `asm-config-1` migration; returns new state, validation throws Chinese Errors; v2 ligand entries are matched
+  by name with consumed tracking, preferring entry k then first unused same-name entry, else unused entry k;
+  old documents default trim to disabled/0.5/1.5 and dowel orientation to 0/90/com/0/0; clamps share 0..1,
+  fillet 0..5, az 0..360, el -90..90, offsets ±60; preserves non-serialized `view.colorMode/projection/autoRotate`
+  and session import style fields), `migrateConfigV1(cfg, model)`.
+- `app/actions.js` — `createActions(app)`: `loadBundle(input)` (resets state and sets `session.panel='fit'`),
+  `selectLigand(k)`, `resetFit()` (resets pocketOffset, per-ligand scale/offset and trim to defaults, keeps pose),
+  `solveFit(mode)`, `setSplitPreset(name|x|y|z|flip)`, `flipSplit()`, `addPlanePair(point)`,
+  `addSurfaceMagnet(hit)`, `removeMagnet(id)`, `toggleMagnetPole(id)`, `setMagnetPick(mode)` (toggle),
+  `setPick(mode)` (raw set/null), `applyProjectDocument(data)`, `buildProjectDocument()`,
+  `exportProject()` -> `{ filename:'asm-project.json', mime, json, document, blob }`,
+  `importFiles(...files)` -> result array; import records include style defaults
+  `color` (`IMPORT_PALETTE[(id-1)%6]`), `opacity:1`, `wireframe:false` (material colour matches `color`).
 - `app/app.js` — `createApp()` returns `app` with getters `runtime, model, sections, state, derived, ready`,
   `store`, `actions`, `subscribe(fn(state, changed, derived))`, `emit(changed)`, `refresh()`,
   `getSplitPlane() -> {normal:Vector3, d, anchor:Vector3}`, `buildHalf(side, opts)`, `fragments(side)` (alias
   `halfFragments`), `ensureFragments()` (-> `{A,B}`, updates `derived.fragments`, notifies subscribers with
-  `changed=['fragments']`), `standPlan()`, `standMatrix()`, `standUp()`, `dowelPlan()`, `dowelInfo()`, `dowelBaseTris()`,
+  `changed=['fragments']`), `standPlan()`, `standMatrix()`, `standUp()`, `dowelPlan()`, `dowelMatrix()`
+  (base-frame -> model coordinates matrix from `domain/connectors/dowel.js` export, null when no dowel plan),
+  `dowelInfo()`, `dowelBaseTris()`,
   `dowelPreviewTris()`, `dowelHalfSdfTris(side)`, `exportData(id)`, `march(origin, dir, which)`, `visibleRec(x,y,z)`.
 
 ## Notes
@@ -122,3 +181,15 @@ All old numerical algorithms were ported 1:1 from `web/src/core/`.
   receptor and picking visibility consistently.
 - Decoder validation failures and project apply failures throw Error with Chinese user-facing messages.
 - `derived.outputs` entries: `{ id, label, kind, available, reason, dims:[x,y,z] mm, volume: mm^3, fitsBed }`.
+- `derived.fit.trim` summary: `{ active, receptorShare, fillet, receptorVertices, ligandVertices, maxReceptorMm, maxLigandMm }`;
+  counts are vertices displaced >1e-4 Å and max values are mm. Derivation fitKey includes
+  `project.fit.trim` and `view.colorMode` only (`showColor` ignored), dowelKey includes dowel
+  `az/el/axis/offU/offV` and trim, and stand/fragments keys also include trim because trimmed geometry feeds them.
+- Round-3 trim accuracy (6W63 fixture, Node headless, target 0.2 mm): with safety 0.12 mm the actual
+  triangle-mesh minimum clearance is 0.2286 mm (share 0, fillet 0/1.5), 0.2414/0.2462 mm (share 0.5) and
+  0.2164/0.2311 mm (share 1) — all >= target. Target-capped affected-vertex stats are 0.2000/0.2000 mm
+  (share 0), 0.2000/0.2000 mm (share 0.5) and 0.1568/0.1592 mm (share 1), all <= actual mesh clearance;
+  default share 0.5 fillet 1.5 reports `minClear=0.2000 mm`, `tight=0`, `contact=0.8414186710150836`,
+  `buried=0.8801467590705259` (UI `fitState` = ok / 可装配). Trim update timing is ~80–135 ms (first/cold
+  ~110–135 ms, repeated edits ~45–55 ms with cached adjacency); reverse disable restores
+  positions/colours/normals/exports bit-identically and clears `runtime.trimCorrection`.

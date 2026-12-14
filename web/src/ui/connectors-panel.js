@@ -61,6 +61,15 @@ export function createConnectorsPanel(app, scene) {
     dowelRange('#r-pgap', 'gap');
     dowelRange('#r-bdia', 'baseDiameter');
     dowelRange('#r-bthk', 'baseThickness');
+    dowelRange('#r-d-az', 'az');
+    dowelRange('#r-d-el', 'el');
+    dowelRange('#r-d-ou', 'offU');
+    dowelRange('#r-d-ov', 'offV');
+    $('#s-d-axis').addEventListener('change', (e) => {
+      const v = e.target.value;
+      if (!['com', 'mid', 'low'].includes(v)) return;
+      app.store.update(['connectors.dowel'], (s) => { s.project.connectors.dowel.axis = v; });
+    });
     $('#c-dowel').addEventListener('change', (e) => {
       app.store.update(['connectors.dowel'], (s) => { s.project.connectors.dowel.enabled = e.target.checked; });
     });
@@ -69,8 +78,17 @@ export function createConnectorsPanel(app, scene) {
       if (!app.ready) { flash('还没有载入模型'); return; }
       if (!st.project.connectors.dowel.enabled) { flash('先启用立柱底座'); return; }
       if (!st.project.split.enabled) { flash('先在“拆分”页启用拆分'); return; }
-      if (!app.derived.dowel) { flash('当前切面无法生成立柱底座'); return; }
-      scene.bottomView();
+      const plan = app.dowelPlan();
+      const info = app.dowelInfo();
+      const invalid = !plan || plan.valid === false || !info || info.valid === false;
+      if (invalid) {
+        flash((plan && plan.reason) || (info && info.reason) || '当前切面无法生成立柱底座');
+        return;
+      }
+      const frame = info.frame || plan.frame || {};
+      const W = frame.W || [0, 0, 1];
+      const up = frame.V || [0, 1, 0];
+      scene.bottomView(W, up);
     });
   }
 
@@ -167,9 +185,21 @@ export function createConnectorsPanel(app, scene) {
         parts.push(bad ? bad + ' 个不合格' : warn ? warn + ' 个偏薄' : repel ? '同极相斥' : mags.length + ' 个达标');
       }
       if (dw.enabled) {
-        if (!state.project.split.enabled) { if (s === 'ok') s = 'warn'; parts.push('立柱需拆分'); }
-        else if (!derived.dowel) { s = 'bad'; parts.push('立柱不可用'); }
-        else parts.push('立柱就绪');
+        if (!state.project.split.enabled) {
+          if (s === 'ok') s = 'warn';
+          parts.push('立柱需拆分');
+        } else {
+          const plan = derived.dowel;
+          if (!plan) {
+            s = 'bad';
+            parts.push('立柱不可用');
+          } else if (plan.valid === false) {
+            s = 'bad';
+            parts.push('立柱不可用：' + (plan.reason || '当前设置无效'));
+          } else {
+            parts.push('立柱就绪');
+          }
+        }
       }
       if (!mags.length && !dw.enabled) verdict('v-conn', 'idle', '未配置');
       else verdict('v-conn', s, parts.join(' · '));
@@ -180,6 +210,15 @@ export function createConnectorsPanel(app, scene) {
     setRange('r-pgap', dw.gap, num(dw.gap, 2));
     setRange('r-bdia', dw.baseDiameter, num(dw.baseDiameter, 0));
     setRange('r-bthk', dw.baseThickness, num(dw.baseThickness, 1));
+    const dAz = dw.az != null ? dw.az : 0, dEl = dw.el != null ? dw.el : 90;
+    const dOffU = dw.offU != null ? dw.offU : 0, dOffV = dw.offV != null ? dw.offV : 0;
+    setRange('r-d-az', dAz, num(dAz, 0));
+    setRange('r-d-el', dEl, num(dEl, 0));
+    setRange('r-d-ou', dOffU, num(dOffU, 1));
+    setRange('r-d-ov', dOffV, num(dOffV, 1));
+    const dAxis = $('#s-d-axis');
+    const axisVal = ['com', 'mid', 'low'].includes(dw.axis) ? dw.axis : 'com';
+    if (dAxis.value !== axisVal) dAxis.value = axisVal;
     $('#c-dowel').checked = !!dw.enabled;
     const infoEl = $('#dowel-info');
     if (!dw.enabled) {
@@ -192,17 +231,27 @@ export function createConnectorsPanel(app, scene) {
       infoEl.textContent = '先在“拆分”页启用拆分以生成立柱底座。';
       infoEl.dataset.s = 'warn';
     } else {
+      const plan = app.derived.dowel;
       const info = getDowelInfo();
-      if (!info) {
-        infoEl.textContent = '当前切面无法生成立柱底座。';
+      if (!plan || !info) {
+        infoEl.textContent = '当前切面无法生成立柱底板。';
+        infoEl.dataset.s = 'bad';
+      } else if (info.valid === false || plan.valid === false) {
+        infoEl.textContent = '无法生成立柱底座：' + (info.reason || plan.reason || '当前设置无效');
         infoEl.dataset.s = 'bad';
       } else {
-        const warnings = [];
-        if (info.rim < 0) warnings.push('底板边缘余量不足');
-        infoEl.textContent = '底板 ⌀' + num(info.baseR * 2, 1) + ' × ' + num(dw.baseThickness, 1) + ' mm，立柱 ⌀' +
-          num(dw.diameter, 1) + ' mm × 深 ' + num(dw.depth, 1) + ' mm；两柱间距 ' + num(info.spread, 1) +
-          ' mm，立柱高 A ' + num(info.lenA, 1) + ' / B ' + num(info.lenB, 1) + ' mm，体积 ' + num(info.volume, 2) + ' cm³' +
-          (info.auto ? '（自动配对）' : '') + (warnings.length ? '；' + warnings.join('；') : '');
+        const warnings = Array.from(new Set([
+          ...((info && info.warnings) || []),
+          ...((plan && plan.warnings) || []),
+        ]));
+        const axisLabel = { com: '重心', mid: '投影中心', low: '最低点' }[axisVal] || '重心';
+        const orient = info.orientation || { az: dAz, el: dEl };
+        let text = '底板 ⌀' + num(info.baseR * 2, 1) + ' × ' + num(dw.baseThickness, 1) + ' mm，立柱 ⌀' +
+          num(dw.diameter, 1) + ' mm × 深 ' + num(dw.depth, 1) + ' mm；朝向 ' + num(orient.az, 0) + '° / ' + num(orient.el, 0) +
+          '°，中心 ' + axisLabel + ' (' + num(dOffU, 1) + ', ' + num(dOffV, 1) + ') mm；柱距 ' + num(info.spread, 1) +
+          ' mm，体积 ' + num(info.volume, 2) + ' cm³';
+        if (warnings.length) text += '；' + warnings.join('；');
+        infoEl.textContent = text;
         infoEl.dataset.s = warnings.length ? 'warn' : 'ok';
       }
     }

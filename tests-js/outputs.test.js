@@ -54,17 +54,17 @@ test('outputs: metadata defaults for the single-ligand fixture', async () => {
   assert.equal(rec.available, true);
   assert.equal(rec.reason, '');
   assert.ok(nearVec(rec.dims, [75.867581, 54.541422, 45.479164], 1e-3));
-  assert.ok(near(rec.volume, 39709.987895169026, 1e-6));
+  assert.ok(near(rec.volume, 39709.96323745878, 1e-6));
   assert.equal(rec.fitsBed, true);
   const lig = outs[1];
   assert.equal(lig.kind, 'ligand');
   assert.ok(nearVec(lig.dims, [14.169052124023438, 11.974018812179565, 11.849371910095215], 1e-6));
-  assert.ok(near(lig.volume, 469.24592684997174, 1e-6));
+  assert.ok(near(lig.volume, 469.24611702828724, 1e-6));
   assert.equal(lig.fitsBed, true);
   const all = outs[2];
   assert.equal(all.kind, 'ligands');
   assert.ok(nearVec(all.dims, lig.dims, 1e-6));
-  assert.ok(near(all.volume, 469.24592684997174, 1e-6));
+  assert.ok(near(all.volume, 469.24611702828724, 1e-6));
   for (const id of ['halfA', 'halfB']) {
     const o = outs.find((x) => x.id === id);
     assert.equal(o.kind, 'half');
@@ -84,7 +84,7 @@ test('outputs: multi-ligand labels, dims, volumes and combined bounds', async ()
   const l0 = outs.find((o) => o.id === 'ligand:0'), l1 = outs.find((o) => o.id === 'ligand:1');
   assert.equal(l0.label, '配体 X77');
   assert.equal(l1.label, '辅因子 SPH');
-  assert.ok(near(l1.volume, 63.235079459301666, 1e-4));
+  assert.ok(near(l1.volume, 63.234931483501505, 1e-4));
   assert.ok(nearVec(l1.dims, [5.000001907348633, 5.000001490116119, 4.999999046325684], 1e-4));
   const all = outs.find((o) => o.id === 'ligands_all');
   assert.equal(all.label, '全部配体');
@@ -102,11 +102,11 @@ test('outputs: split / stand / dowel enablement, dims, volumes and bed fit', asy
   const hA = outs.find((o) => o.id === 'halfA'), hB = outs.find((o) => o.id === 'halfB');
   assert.equal(hA.available, true);
   assert.equal(hA.reason, '');
-  assert.ok(nearVec(hA.dims, [52.863616943359375, 47.61461639404297, 44.277212142944336], 1e-3));
-  assert.ok(nearVec(hB.dims, [57.318313121795654, 48.43354797363281, 39.66579818725586], 1e-3));
-  assert.ok(near(hA.volume, 18256.884399077968, 1e-4));
-  assert.ok(near(hB.volume, 21453.10349609106, 1e-4));
-  assert.ok(near(hA.volume + hB.volume, 39709.987895169026, 1e-3));
+  assert.ok(nearVec(hA.dims, [57.5276240019207, 50.88259556363037, 25.9810805777946], 1e-3));
+  assert.ok(nearVec(hB.dims, [57.69066856210878, 49.390886890087344, 35.328490100875406], 1e-3));
+  assert.ok(near(hA.volume, 18233.32634485568, 1e-4));
+  assert.ok(near(hB.volume, 21474.63630662175, 1e-4));
+  assert.ok(near(hA.volume + hB.volume, 39707.96265147743, 1e-3));
   // direct helpers agree with derived metadata
   assert.ok(nearVec(ligandDims(app.state, app.runtime, 0), outs.find((o) => o.id === 'ligand:0').dims, 1e-9));
   assert.ok(nearVec(halfDims(app.state, app.runtime, 'A'), hA.dims, 1e-9));
@@ -129,8 +129,8 @@ test('outputs: split / stand / dowel enablement, dims, volumes and bed fit', asy
   const dwOut = app.derived.outputs.find((o) => o.id === 'dowelBase');
   assert.equal(dwOut.available, true);
   assert.equal(dwOut.reason, '');
-  assert.ok(nearVec(dwOut.dims, [44, 44, 26.335331439971924], 1e-6));
-  assert.ok(near(dwOut.volume, 5764.439236765323, 1e-4));
+  assert.ok(nearVec(dwOut.dims, [44, 44, 31.73164463043213], 1e-6));
+  assert.ok(near(dwOut.volume, 6016.986298701979, 1e-4));
   assert.equal(dwOut.fitsBed, true);
 
   // disabled windows carry reasons
@@ -290,15 +290,22 @@ test('outputs: stand and dowel base exports match the plans and triangle soup', 
   assert.ok(info.auto);
   assert.equal(info.baseR, 22);
   assert.equal(info.postR, 3);
-  assert.ok(near(info.spread, 29.017236257093817, 1e-6));
-  assert.ok(near(info.rim, 4.4913818714530915, 1e-6));
+  assert.ok(near(info.spread, 29.20616373302047, 1e-6));
+  assert.ok(near(info.rim, 3.353647724276513, 1e-6));
   assert.ok(near(info.top, -16.175704956054688, 1e-6));
   assert.ok(near(info.bottom, -19.175704956054688, 1e-6));
   assert.ok(near(info.lenA, 23.335331439971924, 1e-6));
-  assert.ok(near(info.lenB, 19.7419673204422, 1e-6));
-  assert.ok(nearVec(info.dims, [44, 44, 26.335331439971924], 1e-6));
-  assert.ok(near(info.volume, 5.764439236765322, 1e-6));
-  assert.ok(near(info.volumeMm3, 5764.439236765323, 1e-4));
+  assert.ok(near(info.lenB, 28.73164463043213, 1e-6));
+  assert.ok(nearVec(info.dims, [44, 44, 31.73164463043213], 1e-6));
+  assert.ok(near(info.volume, 6.016986298701979, 1e-6));
+  assert.ok(near(info.volumeMm3, 6016.986298701979, 1e-4));
+  assert.deepEqual(info.orientation, { az: 0, el: 90 });
+  assert.equal(info.axis, 'com');
+  assert.equal(info.offU, 0);
+  assert.equal(info.offV, 0);
+  assert.equal(info.frame.U.length, 3);
+  assert.equal(info.frame.W.length, 3);
+  assert.deepEqual(info.warnings, []);
   const eb = app.exportData('dowelBase');
   assert.equal(eb.filename, 'post_base_dia6.0_depth3.0_fit_1.00mm-per-A.stl');
   assert.equal(eb.info.kind, 'dowelBase');
@@ -309,6 +316,7 @@ test('outputs: stand and dowel base exports match the plans and triangle soup', 
   assert.ok(eb.summary.includes('post_base_dia6.0_depth3.0_fit_1.00mm-per-A.stl'));
   assert.ok(eb.summary.includes('底板 ⌀44.0 × 3.0 mm'));
   assert.ok(eb.summary.includes('立柱 ⌀6.0 mm'));
+  assert.ok(eb.summary.includes('底面方位 0° / 仰角 90°'));
   const bd = triDims(eb.triangles);
   assert.ok(near(bd.lo[2], 0, 1e-6));
   assert.ok(near(Math.abs(triVolume(eb.triangles)), info.volumeMm3, 0.02 * info.volumeMm3));
@@ -329,4 +337,109 @@ test('outputs: exportOutput throws clear errors for unavailable parts and missin
   e(() => empty.exportData('receptor'), /还没有载入模型/);
   e(() => exportOutput('receptor', app.state, null, {}), /还没有载入模型/);
   assert.throws(() => exportOutput('receptor', app.state, null, undefined), /还没有载入模型/);
+});
+test('outputs: geometry-derived metadata matches export geometry across frames, trim and cache changes', async () => {
+  const app = await loadApp('single');
+  const checkMeta = (id, tolRel) => {
+    const out = app.derived.outputs.find((o) => o.id === id);
+    const exp = app.exportData(id);
+    const d = triDims(exp.triangles);
+    assert.ok(nearVec(out.dims, d.dims, 1e-6), id + ' dims match exported STL bbox');
+    const tv = Math.abs(triVolume(exp.triangles));
+    assert.ok(near(out.volume, tv, tolRel * Math.max(1, tv)), id + ' volume matches exported triangle soup');
+  };
+  checkMeta('receptor', 1e-6);
+  checkMeta('ligand:0', 1e-6);
+
+  // callers receive copies of cached dims; mutating them must not poison the memo
+  const meta0 = outputMetadata(app.state, app.runtime, {});
+  const recDims0 = meta0.find((o) => o.id === 'receptor').dims[0];
+  meta0.find((o) => o.id === 'receptor').dims[0] = 999;
+  assert.equal(outputMetadata(app.state, app.runtime, {}).find((o) => o.id === 'receptor').dims[0], recDims0);
+
+  // split: face-down on vs off changes the exported frame; metadata follows each frame exactly
+  app.actions.setSplitPreset(0);
+  checkMeta('halfA', 1e-6);
+  checkMeta('halfB', 1e-6);
+  const fdOnDims = app.derived.outputs.find((o) => o.id === 'halfA').dims.slice();
+  app.store.update(['manufacturing'], (s) => { s.project.manufacturing.faceDown = false; });
+  const fdOffDims = app.derived.outputs.find((o) => o.id === 'halfA').dims.slice();
+  assert.ok(!nearVec(fdOnDims, fdOffDims, 1e-3), 'face-down changes the half dims');
+  checkMeta('halfA', 1e-6);
+  checkMeta('halfB', 1e-6);
+  // direct call bypassing the derived cache still sees the new faceDown state
+  assert.ok(nearVec(outputMetadata(app.state, app.runtime, {}).find((o) => o.id === 'halfA').dims, fdOffDims, 1e-9));
+  app.store.update(['manufacturing'], (s) => { s.project.manufacturing.faceDown = true; });
+  assert.ok(nearVec(app.derived.outputs.find((o) => o.id === 'halfA').dims, fdOnDims, 1e-9));
+
+  // dowel: default and rotated frames; SDF-marched half volume tolerance 0.25%, base exact
+  app.store.update(['connectors.dowel'], (s) => { s.project.connectors.dowel.enabled = true; });
+  checkMeta('halfA', 0.0025);
+  checkMeta('halfB', 0.0025);
+  checkMeta('dowelBase', 1e-6);
+  const dowelDimsA0 = app.derived.outputs.find((o) => o.id === 'halfA').dims.slice();
+  const dowelMeta = app.derived.outputs.find((o) => o.id === 'halfA');
+  const dowelExp = app.exportData('halfA');
+  const dowelTriVol = Math.abs(triVolume(dowelExp.triangles));
+  assert.ok(near(dowelMeta.volume, dowelTriVol, 0.0025 * dowelTriVol));
+  app.store.update(['connectors.dowel'], (s) => { Object.assign(s.project.connectors.dowel, { az: 90, el: 30 }); });
+  checkMeta('halfA', 0.0025);
+  checkMeta('halfB', 0.0025);
+  checkMeta('dowelBase', 1e-6);
+  const dowelDimsRot = app.derived.outputs.find((o) => o.id === 'halfA').dims.slice();
+  assert.ok(!nearVec(dowelDimsA0, dowelDimsRot, 1e-3), 'rotation changes the half export frame');
+
+  // view-only changes reuse cached output metadata; bed changes only fitsBed; direct calls stay fresh
+  const viewRef = app.derived.outputs;
+  app.store.update(['view'], (s) => { s.view.showBed = false; s.view.autoRotate = true; });
+  assert.equal(app.derived.outputs, viewRef);
+  app.store.update(['manufacturing'], (s) => { s.project.manufacturing.bed = [10, 10, 10]; });
+  assert.equal(app.derived.outputs.find((o) => o.id === 'halfA').fitsBed, false);
+  assert.ok(nearVec(app.derived.outputs.find((o) => o.id === 'halfA').dims, dowelDimsRot, 1e-9));
+  app.store.update(['manufacturing'], (s) => { s.project.manufacturing.bed = [180, 180, 180]; });
+  checkMeta('halfA', 0.0025);
+
+  // trim-aware metadata: receptor / ligand / dowel half all follow the trimmed geometry
+  const baseRecVol = app.derived.outputs.find((o) => o.id === 'receptor').volume;
+  const baseLigVol = app.derived.outputs.find((o) => o.id === 'ligand:0').volume;
+  const baseDowelVol = app.derived.outputs.find((o) => o.id === 'halfA').volume;
+  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  assert.ok(app.runtime.trimCorrection);
+  checkMeta('receptor', 1e-6);
+  checkMeta('ligand:0', 1e-6);
+  checkMeta('halfA', 0.0025);
+  checkMeta('halfB', 0.0025);
+  assert.ok(Math.abs(app.derived.outputs.find((o) => o.id === 'receptor').volume - baseRecVol) > 0.001);
+  assert.ok(Math.abs(app.derived.outputs.find((o) => o.id === 'ligand:0').volume - baseLigVol) > 0.001);
+  assert.ok(Math.abs(app.derived.outputs.find((o) => o.id === 'halfA').volume - baseDowelVol) > 0.01);
+  // direct call while trim is active sees the trimmed meshes too
+  const directTrim = outputMetadata(app.state, app.runtime, {}).find((o) => o.id === 'halfA');
+  assert.ok(nearVec(directTrim.dims, app.derived.outputs.find((o) => o.id === 'halfA').dims, 1e-9));
+  assert.ok(near(directTrim.volume, app.derived.outputs.find((o) => o.id === 'halfA').volume, 1e-9));
+
+  // disabling trim restores the baseline metadata (no stale cache leak)
+  app.store.update(['fit'], (s) => { s.project.fit.trim.enabled = false; });
+  assert.equal(app.runtime.trimCorrection, null);
+  checkMeta('receptor', 1e-6);
+  checkMeta('ligand:0', 1e-6);
+  checkMeta('halfA', 0.0025);
+  assert.ok(near(app.derived.outputs.find((o) => o.id === 'receptor').volume, baseRecVol, 1e-6));
+  assert.ok(near(app.derived.outputs.find((o) => o.id === 'ligand:0').volume, baseLigVol, 1e-6));
+  assert.equal(app.derived.outputs.find((o) => o.id === 'halfA').dims.join(), dowelDimsRot.join());
+});
+test('outputs: dowel SDF half metadata dims exact and volume accepted within 1% with pocket offset and magnet holes', async () => {
+  const app = await loadApp('single');
+  app.actions.setSplitPreset(0);
+  app.store.update(['connectors.dowel'], (s) => { s.project.connectors.dowel.enabled = true; });
+  app.store.update(['fit'], (s) => { s.project.fit.pocketOffset = 0.4449; });
+  app.actions.addPlanePair(await findPlanePoint(app));
+  for (const id of ['halfA', 'halfB', 'dowelBase']) {
+    const meta = app.derived.outputs.find((o) => o.id === id);
+    const exp = app.exportData(id);
+    const d = triDims(exp.triangles);
+    const tv = Math.abs(triVolume(exp.triangles));
+    assert.ok(nearVec(meta.dims, d.dims, 1e-6), id + ' dims exact');
+    const tol = id === 'dowelBase' ? 1e-6 : 0.01;
+    assert.ok(near(meta.volume, tv, tol * Math.max(1, tv)), id + ' volume within tolerance (' + meta.volume + ' vs ' + tv + ')');
+  }
 });

@@ -36,6 +36,18 @@ export function createFitPanel(app) {
         if (st) st.pose.r[i] = parseFloat(e.target.value);
       }));
     }
+    const trimUpdate = (mut) => updateFit((s) => {
+      const fit = s.project.fit;
+      if (!fit.trim) fit.trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+      mut(fit.trim);
+    });
+    $('#c-trim').addEventListener('change', (e) => trimUpdate((t) => { t.enabled = e.target.checked; }));
+    $('#r-trim-share').addEventListener('input', (e) => trimUpdate((t) => {
+      t.receptorShare = clamp(parseFloat(e.target.value) / 100, 0, 1);
+    }));
+    $('#r-trim-fillet').addEventListener('input', (e) => trimUpdate((t) => {
+      t.fillet = clamp(parseFloat(e.target.value), 0, 5);
+    }));
     $('#b-auto-pocket').addEventListener('click', () => app.actions.solveFit('pocket'));
     $('#b-auto-half').addEventListener('click', () => app.actions.solveFit('half'));
     $('#b-auto-lig').addEventListener('click', () => app.actions.solveFit('lig'));
@@ -69,6 +81,20 @@ export function createFitPanel(app) {
     for (let i = 0; i < 3; i++) {
       setRange('r-p' + 'xyz'[i], st.pose.t[i], num(st.pose.t[i], 2));
       setRange('r-pr' + 'xyz'[i], st.pose.r[i], num(st.pose.r[i], 0));
+    }
+    const trim = fit.trim || { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+    $('#c-trim').checked = !!trim.enabled;
+    setRange('r-trim-share', trim.receptorShare * 100, num(trim.receptorShare * 100, 0));
+    setRange('r-trim-fillet', trim.fillet, num(trim.fillet, 1));
+    const trimInfo = $('#trim-info');
+    const dtrim = derived && derived.fit && derived.fit.trim;
+    if (!runtime || !trim.enabled || !dtrim || !dtrim.active) {
+      trimInfo.textContent = '';
+      trimInfo.dataset.s = 'idle';
+    } else {
+      const maxMm = Math.max(dtrim.maxReceptorMm || 0, dtrim.maxLigandMm || 0);
+      trimInfo.textContent = '已削除受体 ' + (dtrim.receptorVertices || 0) + ' 点 · 配体 ' + (dtrim.ligandVertices || 0) + ' 点 · 最大 ' + num(maxMm, 2) + ' mm';
+      trimInfo.dataset.s = 'ok';
     }
 
     const label = runtime ? ligandLabel(runtime.ligands[sel].meta, sel, n) : '配体';

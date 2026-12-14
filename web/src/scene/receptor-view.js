@@ -135,7 +135,7 @@ export function createReceptorView(ctx) {
       const wire = !!view.wire;
       for (const H of [A, B]) {
         H.main.opacity = opacity; H.main.depthWrite = solid; H.main.wireframe = wire;
-        H.capMat.opacity = opacity; H.capMat.depthWrite = solid;
+        H.capMat.opacity = opacity; H.capMat.depthWrite = solid; H.capMat.wireframe = wire;
       }
       const rep = (rec.radius * 2.1 * scale) / 1.6;
       capTex.repeat.set(rep, rep);

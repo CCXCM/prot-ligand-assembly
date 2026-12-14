@@ -54,6 +54,7 @@ const api = {
   standPlan: () => app.standPlan(),
   dowelPlan: () => app.dowelPlan(),
   dowelInfo: () => app.dowelInfo(),
+  dowelMatrix: () => app.dowelMatrix(),
   exportData: (id) => app.exportData(id),
   splitPlane: () => app.getSplitPlane(),
   selectLigand: (k) => app.actions.selectLigand(k),

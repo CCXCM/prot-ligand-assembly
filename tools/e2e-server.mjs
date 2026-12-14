@@ -127,13 +127,17 @@ try {
       serverHintHidden: document.getElementById('welcome-server-hint') ? document.getElementById('welcome-server-hint').hidden : null,
       serverHintText: document.getElementById('welcome-server-hint') ? document.getElementById('welcome-server-hint').textContent : '',
       required: document.getElementById('f-rec-model').required && !!document.querySelector('#lig-rows .f-lig-model[required]'),
+      panel: window.__asm.state.session.panel,
+      activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '',
+      serverInImportTab: !!document.querySelector('.tab[data-tab="import"] #server-import-block'),
+      leftHasImport: !!(document.querySelector('.panel.left #server-import-block') || document.querySelector('.panel.left #b-blob')),
       rows: document.querySelectorAll('#lig-rows .lig-form').length,
       placeholder: document.getElementById('in-rec-name').placeholder,
       units: Array.from(document.querySelectorAll('#s-units option')).map((o) => o.value + ':' + o.textContent).join(','),
       button: document.getElementById('b-server-prepare').textContent.trim(),
     };
   });
-  check('server mode boots model-free with the upload form visible', ui.flag && ui.ready === false && !ui.blockHidden && ui.visible && ui.heading.includes('导入受体 / 配体模型'), ui.heading);
+  check('server mode boots model-free in the default 导入 tab with the upload form visible', ui.flag && ui.ready === false && !ui.blockHidden && ui.visible && ui.heading.includes('导入受体 / 配体模型') && ui.panel === 'import' && ui.activeTab === 'import' && ui.serverInImportTab && !ui.leftHasImport, JSON.stringify({ panel: ui.panel, active: ui.activeTab, form: ui.serverInImportTab }) + ' ' + ui.heading);
   check('server mode welcome shows the server hint and hides the blob import action', ui.welcomeHidden === false && ui.welcomeImportHidden === true && ui.serverHintHidden === false && ui.serverHintText.includes('本地服务模式') && ui.ready === false, ui.serverHintText);
   check('server mode: .blob button in the DOM but hidden', ui.blobHidden && ui.blobGroupHidden);
   check('server mode: one ligand row, fields and units', ui.rows === 1 && ui.required && ui.placeholder === '默认取文件名' && ui.units === 'auto:自动,angstrom:Å,mm:mm' && ui.button === '生成并载入', ui.units + ' / ' + ui.button);
@@ -159,6 +163,9 @@ try {
     gizmoHidden: document.getElementById('gizmo-bar').hidden,
     partReceptor: document.getElementById('part-rec').textContent,
     buttonDisabled: document.getElementById('b-server-prepare').disabled,
+    panel: window.__asm.state.session.panel,
+    activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '',
+    modelInfo: document.getElementById('import-model-info').textContent,
   }));
   const posted = mock.lastPrepare();
   check('server import: names typed into the form are in the bundle', loaded.receptor === REC_NAME && loaded.ligand === LIG_NAME && loaded.n === 1, loaded.receptor + ' / ' + loaded.ligand);
@@ -168,6 +175,11 @@ try {
     loaded.status.slice(0, 70));
   check('server import: loading hides the welcome overlay and shows the gizmo bar', loaded.ready === true && loaded.welcomeHidden === true && loaded.gizmoHidden === false, JSON.stringify({ welcomeHidden: loaded.welcomeHidden, gizmoHidden: loaded.gizmoHidden }));
   check('server import: labels follow the names and the button is usable again', loaded.partReceptor === '受体 ' + REC_NAME && loaded.buttonDisabled === false, loaded.partReceptor);
+  check('server import: loading switches to the fit tab and renders model info in the import tab', loaded.panel === 'fit' && loaded.activeTab === 'fit' && loaded.modelInfo.includes('ASM1') && loaded.modelInfo.includes(REC_NAME) && loaded.modelInfo.includes(LIG_NAME) && loaded.modelInfo.includes('顶点'), JSON.stringify({ panel: loaded.panel, active: loaded.activeTab, info: loaded.modelInfo }).slice(0, 260));
+  await page.evaluate(() => { document.querySelector('#tabs [data-tab="import"]').click(); });
+  await new Promise((r) => setTimeout(r, 80));
+  const importTab = await page.evaluate(() => ({ activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '', saveVisible: !!document.getElementById('b-blob-save').offsetParent }));
+  check('server import: the import tab holds the save action after loading', importTab.activeTab === 'import' && importTab.saveVisible, JSON.stringify(importTab));
 
   const save = await page.evaluate(() => {
     const row = document.getElementById('blob-save'), hint = document.getElementById('blob-save-hint'), button = document.getElementById('b-blob-save');
@@ -189,7 +201,10 @@ try {
   // verify that a failed prepare leaves the previously loaded model in place.
   await page2.evaluate(async (b64) => { await window.__asm.loadBundle(b64); }, fs.readFileSync(singleBlob).toString('base64'));
   await page2.waitForFunction(() => window.__asm.ready === true && document.getElementById('welcome').hidden === true, { timeout: 30000 });
-  const before = await page2.evaluate(() => ({ receptor: window.__asm.model.receptor.name, ligand: window.__asm.model.ligands[0].name }));
+  const before = await page2.evaluate(() => ({ receptor: window.__asm.model.receptor.name, ligand: window.__asm.model.ligands[0].name, panel: window.__asm.state.session.panel, activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '' }));
+  check('prepare failure setup: API load switches to fit, then the user returns to the import form', before.panel === 'fit' && before.activeTab === 'fit', JSON.stringify({ panel: before.panel, active: before.activeTab }));
+  await page2.evaluate(() => { document.querySelector('#tabs [data-tab="import"]').click(); });
+  await new Promise((r) => setTimeout(r, 80));
   await (await page2.$('#f-rec-model')).uploadFile(recFile);
   await (await page2.$(ligFileSel)).uploadFile(ligFile);
   await typeNames(page2, 'FailRec', 'FailLig');
@@ -269,19 +284,26 @@ try {
       status: document.getElementById('server-status').textContent,
       welcomeHidden: document.getElementById('welcome').hidden,
       rows: document.querySelectorAll('#lig-list .lig-row').length,
+      panel: window.__asm.state.session.panel,
+      activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '',
+      modelInfo: document.getElementById('import-model-info').textContent,
     }));
     const sent = mock2.lastPrepare();
     check('two ligand rows: both ligands are loaded with their names and roles',
-      two.names.join() === 'MultiA,MultiB' && two.roles.join() === '药物,辅因子' && two.rows === 2 && two.status.includes('MultiA') && two.status.includes('MultiB') && two.welcomeHidden === true,
-      two.names.join('/') + ' ' + two.roles.join('/'));
+      two.names.join() === 'MultiA,MultiB' && two.roles.join() === '药物,辅因子' && two.rows === 2 && two.status.includes('MultiA') && two.status.includes('MultiB') && two.welcomeHidden === true && two.panel === 'fit' && two.activeTab === 'fit' && two.modelInfo.includes('MultiA') && two.modelInfo.includes('MultiB'),
+      two.names.join('/') + ' ' + two.roles.join('/') + ' | ' + two.panel + '/' + two.activeTab);
     check('two ligand rows: the request lists both ligands', sent && sent.ligands.length === 2 && sent.ligands[0].name === 'MultiA' && sent.ligands[1].role === '辅因子' && typeof sent.ligands[0].file === 'string', JSON.stringify(sent && sent.ligands.map((l) => [l.name, l.role])));
-    const save2 = await page4.evaluate(() => ({ hidden: document.getElementById('blob-save').hidden, hint: document.getElementById('blob-save-hint').textContent }));
-    check('two ligand rows: the bundle can be saved', !save2.hidden && save2.hint.startsWith('model-data-MultiRec.blob'), save2.hint);
+    await page4.evaluate(() => { document.querySelector('#tabs [data-tab="import"]').click(); });
+    await new Promise((r) => setTimeout(r, 80));
+    const save2 = await page4.evaluate(() => ({ hidden: document.getElementById('blob-save').hidden, hint: document.getElementById('blob-save-hint').textContent, activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '', visible: !!document.getElementById('b-blob-save').offsetParent }));
+    check('two ligand rows: the bundle can be saved from the import tab', !save2.hidden && save2.hint.startsWith('model-data-MultiRec.blob') && save2.activeTab === 'import' && save2.visible, save2.hint);
     await page4.click('#b-blob-save');
     const saved2 = await waitFiles(/^model-data-MultiRec\.blob$/, 1);
     const meta2 = readBundleMeta(path.join(dl, saved2[0]));
     check('two ligand rows: the saved bundle holds both ligands', meta2.receptor.name === 'MultiRec' && meta2.ligands.map((l) => l.name).join() === 'MultiA,MultiB', meta2.ligands.map((l) => l.name).join('/'));
     fs.renameSync(path.join(dl, saved2[0]), path.join(dl, 'multi.blob'));
+    await page4.evaluate(() => { document.querySelector('#tabs [data-tab="import"]').click(); });
+    await new Promise((r) => setTimeout(r, 80));
     await (await rows[1].$('.b-del-lig')).click();
     const r2 = await rowState();
     check('two ligand rows: deleting a row leaves one', r2.rows === 1 && r2.del.join() === 'true' && r2.labels.join() === '配体模型', r2.labels.join(' / '));

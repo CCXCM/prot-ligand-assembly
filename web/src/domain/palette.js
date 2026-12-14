@@ -5,6 +5,7 @@ export const COLORS = {
   rec: new THREE.Color('#e9e3d6'),
   bad: new THREE.Color('#ff4d42'),
   warn: new THREE.Color('#ffb224'),
+  mono: new THREE.Color('#b8b2a5'),
   ligs: ['#2ed1c2', '#7aa2ff', '#c58bff', '#ff9e64', '#9be564', '#f78fb3'].map((c) => new THREE.Color(c)),
 };
 

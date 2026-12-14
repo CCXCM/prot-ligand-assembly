@@ -2,7 +2,7 @@
 import { $, $$, flash } from './dom.js';
 import { V3 } from '../domain/units.js';
 
-const TABS = ['fit', 'split', 'connectors', 'stand', 'output'];
+const TABS = ['import', 'fit', 'split', 'connectors', 'stand', 'output'];
 
 export function createEvents(app, scene, ctx, helpers) {
   let activeCamera = null;
@@ -21,7 +21,7 @@ export function createEvents(app, scene, ctx, helpers) {
   }
 
   function syncTabs(state) {
-    const active = TABS.includes(state.session.panel) ? state.session.panel : 'fit';
+    const active = TABS.includes(state.session.panel) ? state.session.panel : 'import';
     for (const b of $$('#tabs button')) b.classList.toggle('on', b.dataset.tab === active);
     for (const sec of $$('.tab')) sec.classList.toggle('on', sec.dataset.tab === active);
   }

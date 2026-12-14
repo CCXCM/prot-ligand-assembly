@@ -1,4 +1,4 @@
-// Project document v2 export/import (left panel) and JSON config parsing for drag-and-drop.
+// Project document v2 export/import (导入 tab) and JSON config parsing for drag-and-drop.
 import { $, flash, download } from './dom.js';
 import { num } from '../domain/units.js';
 

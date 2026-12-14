@@ -3,6 +3,7 @@
 import { $, setText, fitState } from './dom.js';
 import { num, sgn } from '../domain/units.js';
 import { createPartsPanel } from './parts-panel.js';
+import { createImportPanel } from './import-panel.js';
 import { createFitPanel } from './fit-panel.js';
 import { createSplitPanel } from './split-panel.js';
 import { createConnectorsPanel } from './connectors-panel.js';
@@ -15,7 +16,8 @@ import { createEvents } from './events.js';
 import { createManipulator } from './manipulator.js';
 
 export function createUI(app, scene, ctx) {
-  const parts = createPartsPanel(app, ctx);
+  const importPanel = createImportPanel(app, ctx);
+  const parts = createPartsPanel(app);
   const fit = createFitPanel(app);
   const split = createSplitPanel(app, scene);
   const connectors = createConnectorsPanel(app, scene);
@@ -26,9 +28,9 @@ export function createUI(app, scene, ctx) {
   const manipulator = createManipulator(app, scene);
   createScreenshot(app, scene);
   const events = createEvents(app, scene, ctx, {
-    importFiles: parts.importFiles,
+    importFiles: importPanel.importFiles,
     loadConfigFile: projectIO.loadConfigFile,
-    loadBlobFile: parts.loadBlobFile,
+    loadBlobFile: importPanel.loadBlobFile,
   });
 
   function syncWelcome(state, runtime) {
@@ -91,6 +93,7 @@ export function createUI(app, scene, ctx) {
     const runtime = app.runtime;
     syncWelcome(state, runtime);
     syncHeader(state, runtime);
+    importPanel.sync(state, derived, runtime);
     parts.sync(state, derived, runtime);
     fit.sync(state, derived, runtime);
     split.sync(state, derived, runtime);

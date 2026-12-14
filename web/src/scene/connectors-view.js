@@ -85,10 +85,12 @@ export function createConnectorsView(ctx) {
         }
       }
 
-      const plan = state.project.connectors.dowel.enabled ? derived.dowel : null;
-      if (!plan) {
+      const rawPlan = state.project.connectors.dowel.enabled ? derived.dowel : null;
+      const validPlan = rawPlan && rawPlan.valid !== false ? rawPlan : null;
+      const matrix = validPlan && typeof app.dowelMatrix === 'function' ? app.dowelMatrix() : null;
+      if (!validPlan || !matrix) {
         disposeDowel();
-      } else if (plan !== dowelPlanRef) {
+      } else if (validPlan !== dowelPlanRef) {
         disposeDowel();
         const preview = app.dowelPreviewTris();
         if (preview && preview.tris && preview.tris.length) {
@@ -98,10 +100,12 @@ export function createConnectorsView(ctx) {
           const mat = new THREE.MeshStandardMaterial({ color: 0xffb224, roughness: 0.55, metalness: 0.05, side: THREE.FrontSide });
           dowelMesh = new THREE.Mesh(geo, mat);
           dowelMesh.matrixAutoUpdate = false;
+          dowelMesh.matrix.copy(matrix);
+          dowelMesh.matrixWorldNeedsUpdate = true;
           ctx.scene.add(dowelMesh);
-          dowelPlanRef = plan;
+          dowelPlanRef = validPlan;
         } else {
-          dowelPlanRef = plan;
+          dowelPlanRef = validPlan;
         }
       }
       ctx.requestRender();

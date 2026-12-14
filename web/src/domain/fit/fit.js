@@ -1,10 +1,40 @@
 import * as THREE from 'three';
 import { clamp, smooth, aa, DEG } from '../units.js';
 import { COLORS } from '../palette.js';
+import { applyTrim, TRIM_DEFAULTS } from './trim.js';
 
 // Fit computations for the receptor/ligand pair. Every function takes explicit state/runtime
 // objects; the fit functions mutate the runtime geometry buffers in place, exactly like the legacy
-// implementation, and return plain stats objects.
+// implementation, and return plain stats objects. Round 3 adds colour modes and local trim.
+
+const COLOR_MODES = ['clearance', 'part', 'mono'];
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** Resolve the effective colour mode from state.view.colorMode (invalid/missing defaults to clearance). */
+export function resolveColorMode(view) {
+  const mode = view && typeof view.colorMode === 'string' ? view.colorMode : null;
+  return COLOR_MODES.includes(mode) ? mode : 'clearance';
+}
+
+function resolveModeParam(colorMode) {
+  return typeof colorMode === 'string' && COLOR_MODES.includes(colorMode) ? colorMode : 'clearance';
+}
+
+function trimSettings(fit) {
+  const trim = fit && fit.trim ? fit.trim : TRIM_DEFAULTS;
+  return {
+    enabled: !!trim.enabled,
+    receptorShare: clamp(isNum(trim.receptorShare) ? trim.receptorShare : TRIM_DEFAULTS.receptorShare, 0, 1),
+    fillet: clamp(isNum(trim.fillet) ? trim.fillet : TRIM_DEFAULTS.fillet, 0, 5),
+  };
+}
+
+function disabledTrimSummary(settings) {
+  return {
+    active: false, receptorShare: settings.receptorShare, fillet: settings.fillet,
+    receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+  };
+}
 
 /**
  * Signed distance to a ligand in its own frame (fit scale / offset and manual pose undone).
@@ -61,23 +91,39 @@ export function fitLigand(lig, ligState, receptor, scale, target, pocketOffset) 
   return { minClear: minC * scale, tight: tight / lig.n, contact: contact / lig.n, buried: buried / lig.n };
 }
 
-/** Ligand surface coloured by its clearance to the receptor at rest. */
-export function colorLigand(lig, receptor, scale, target, pocketOffset, showColor) {
+/**
+ * Ligand surface colouring. colorMode is 'clearance' | 'part' | 'mono'. clearanceOverride is an
+ * optional adjusted clearance array in angstrom (trim fit).
+ */
+export function colorLigand(lig, receptor, scale, target, pocketOffset, colorMode, clearanceOverride) {
   if (!lig) return;
-  const dR = aa(pocketOffset, scale);
-  const lc = lig.colors, lp = lig.positions;
+  const mode = resolveModeParam(colorMode);
+  const lc = lig.colors;
+  if (mode === 'mono') {
+    const mr = COLORS.mono.r, mg = COLORS.mono.g, mb = COLORS.mono.b;
+    for (let i = 0; i < lig.n; i++) { lc[3 * i] = mr; lc[3 * i + 1] = mg; lc[3 * i + 2] = mb; }
+    lig.geo.attributes.color.needsUpdate = true;
+    return;
+  }
   const lr = lig.tint.r, lg = lig.tint.g, lb = lig.tint.b;
+  if (mode === 'part') {
+    for (let i = 0; i < lig.n; i++) { lc[3 * i] = lr; lc[3 * i + 1] = lg; lc[3 * i + 2] = lb; }
+    lig.geo.attributes.color.needsUpdate = true;
+    return;
+  }
+  const dR = aa(pocketOffset, scale);
+  const lp = lig.positions;
   const kr = COLORS.bad.r, kg = COLORS.bad.g, kb = COLORS.bad.b, wr = COLORS.warn.r, wg = COLORS.warn.g, wb = COLORS.warn.b;
   for (let i = 0; i < lig.n; i++) {
     let r = lr, g = lg, b = lb;
-    if (showColor) {
-      const cl = (receptor.sdf.at(lp[3 * i], lp[3 * i + 1], lp[3 * i + 2]) + dR) * scale;
-      if (cl < target * 2.5) {
-        const w = 1 - smooth(target, target * 2.5, cl), t = clamp(cl / target, 0, 1);
-        r = lr + (kr + (wr - kr) * t - lr) * w;
-        g = lg + (kg + (wg - kg) * t - lg) * w;
-        b = lb + (kb + (wb - kb) * t - lb) * w;
-      }
+    const cl = clearanceOverride
+      ? clearanceOverride[i] * scale
+      : (receptor.sdf.at(lp[3 * i], lp[3 * i + 1], lp[3 * i + 2]) + dR) * scale;
+    if (cl < target * 2.5) {
+      const w = 1 - smooth(target, target * 2.5, cl), t = clamp(cl / target, 0, 1);
+      r = lr + (kr + (wr - kr) * t - lr) * w;
+      g = lg + (kg + (wg - kg) * t - lg) * w;
+      b = lb + (kb + (wb - kb) * t - lb) * w;
     }
     lc[3 * i] = r; lc[3 * i + 1] = g; lc[3 * i + 2] = b;
   }
@@ -86,45 +132,111 @@ export function colorLigand(lig, receptor, scale, target, pocketOffset, showColo
 
 /**
  * Recompute poses, fitted positions/normals, clearances and vertex colouring for all ligands and
- * the receptor. Mutates runtime geometry buffers and returns the fit stats used by `app.derived.fit`.
- * @returns {{minClear:number, tight:number, contact:number, buried:number, ligands: Array<object>}}
+ * the receptor. Mutates runtime geometry buffers and returns the fit stats used by `app.derived.fit`
+ * including the Round-3 trim summary.
+ * @returns {{minClear:number, tight:number, contact:number, buried:number, ligands: Array<object>, trim: object}}
  */
 export function updateFit(runtime, state) {
   const fit = state.project.fit;
   const scale = fit.scale, target = fit.target, pocketOffset = fit.pocketOffset;
-  const ligands = runtime.ligands;
+  const ligands = runtime.ligands, rec = runtime.receptor;
+  const trim = trimSettings(fit);
+  const mode = resolveColorMode(state.view);
   const ligStats = [];
-  for (let k = 0; k < ligands.length; k++) {
-    const L = ligands[k], st = fit.ligands[k];
-    updatePose(L, st, scale);
-    ligStats.push(fitLigand(L, st, runtime.receptor, scale, target, pocketOffset));
-  }
+  let trimSummary;
 
-  // receptor: pocket offset, and colouring by the distance to the nearest ligand
-  const dR = aa(pocketOffset, scale), rec = runtime.receptor;
-  const rp = rec.positions, rn = rec.normals, rb = rec.base, rc = rec.colors;
-  const show = state.view ? state.view.showColor !== false : true;
-  const br = COLORS.rec.r, bg = COLORS.rec.g, bb = COLORS.rec.b;
-  const kr = COLORS.bad.r, kg = COLORS.bad.g, kb = COLORS.bad.b, wr = COLORS.warn.r, wg = COLORS.warn.g, wb = COLORS.warn.b;
-  for (let j = 0; j < rec.n; j++) {
-    const x = rb[3 * j] - dR * rn[3 * j], y = rb[3 * j + 1] - dR * rn[3 * j + 1], z = rb[3 * j + 2] - dR * rn[3 * j + 2];
-    rp[3 * j] = x; rp[3 * j + 1] = y; rp[3 * j + 2] = z;
-    let r = br, g = bg, b = bb;
-    if (show) {
-      let dl = Infinity;
-      for (let k = 0; k < ligands.length; k++) { const v = ligSdfAt(ligands[k], fit.ligands[k], scale, x, y, z) * scale; if (v < dl) dl = v; }
-      if (dl < target * 2.5) {
-        const w2 = 1 - smooth(target, target * 2.5, dl), t = clamp(dl / target, 0, 1);
-        r = br + (kr + (wr - kr) * t - br) * w2;
-        g = bg + (kg + (wg - kg) * t - bg) * w2;
-        b = bb + (kb + (wb - kb) * t - bb) * w2;
+  if (!trim.enabled) {
+    // ---- exact legacy pipeline when local trim is disabled
+    for (let k = 0; k < ligands.length; k++) {
+      const L = ligands[k], st = fit.ligands[k];
+      updatePose(L, st, scale);
+      ligStats.push(fitLigand(L, st, rec, scale, target, pocketOffset));
+    }
+    if (runtime.trimApplied) {
+      // restore rendered receptor normals after a previous trim pass (base normals were never touched)
+      rec.geo.attributes.normal.array.set(rec.normals);
+      rec.geo.attributes.normal.needsUpdate = true;
+      runtime.trimApplied = false;
+    }
+    runtime.trimCorrection = null;
+    const dR = aa(pocketOffset, scale);
+    const rp = rec.positions, rn = rec.normals, rb = rec.base, rc = rec.colors;
+    const br = COLORS.rec.r, bg = COLORS.rec.g, bb = COLORS.rec.b;
+    const mr = COLORS.mono.r, mg = COLORS.mono.g, mb = COLORS.mono.b;
+    const kr = COLORS.bad.r, kg = COLORS.bad.g, kb = COLORS.bad.b, wr = COLORS.warn.r, wg = COLORS.warn.g, wb = COLORS.warn.b;
+    for (let j = 0; j < rec.n; j++) {
+      const x = rb[3 * j] - dR * rn[3 * j], y = rb[3 * j + 1] - dR * rn[3 * j + 1], z = rb[3 * j + 2] - dR * rn[3 * j + 2];
+      rp[3 * j] = x; rp[3 * j + 1] = y; rp[3 * j + 2] = z;
+      let r = br, g = bg, b = bb;
+      if (mode === 'clearance') {
+        let dl = Infinity;
+        for (let k = 0; k < ligands.length; k++) { const v = ligSdfAt(ligands[k], fit.ligands[k], scale, x, y, z) * scale; if (v < dl) dl = v; }
+        if (dl < target * 2.5) {
+          const w2 = 1 - smooth(target, target * 2.5, dl), t = clamp(dl / target, 0, 1);
+          r = br + (kr + (wr - kr) * t - br) * w2;
+          g = bg + (kg + (wg - kg) * t - bg) * w2;
+          b = bb + (kb + (wb - kb) * t - bb) * w2;
+        }
+      } else if (mode === 'mono') {
+        r = mr; g = mg; b = mb;
+      }
+      rc[3 * j] = r; rc[3 * j + 1] = g; rc[3 * j + 2] = b;
+    }
+    rec.geo.attributes.position.needsUpdate = true;
+    rec.geo.attributes.color.needsUpdate = true;
+    for (let k = 0; k < ligands.length; k++) colorLigand(ligands[k], rec, scale, target, pocketOffset, mode);
+    trimSummary = disabledTrimSummary(trim);
+  } else {
+    // ---- local trim deformation + approximate adjusted clearance/colour/stats
+    for (let k = 0; k < ligands.length; k++) updatePose(ligands[k], fit.ligands[k], scale);
+    const trimResult = applyTrim(runtime, state, ligSdfAt);
+    for (let k = 0; k < ligands.length; k++) {
+      const L = ligands[k], adj = trimResult.ligandClearance[k];
+      if (L.clearance && L.clearance.length === L.n) L.clearance.set(adj);
+      else L.clearance = Float32Array.from(adj);
+      let minC = Infinity, tight = 0, contact = 0, buried = 0;
+      for (let i = 0; i < L.n; i++) {
+        const cl = adj[i];
+        if (cl < minC) minC = cl;
+        if (cl * scale < target) tight++;
+        if (cl < 1.0) contact++;
+        if (cl < 2.0) buried++;
+      }
+      ligStats.push({ minClear: minC * scale, tight: tight / L.n, contact: contact / L.n, buried: buried / L.n });
+    }
+    const rc = rec.colors;
+    if (mode === 'mono') {
+      const mr = COLORS.mono.r, mg = COLORS.mono.g, mb = COLORS.mono.b;
+      for (let j = 0; j < rec.n; j++) { rc[3 * j] = mr; rc[3 * j + 1] = mg; rc[3 * j + 2] = mb; }
+    } else if (mode === 'part') {
+      const br = COLORS.rec.r, bg = COLORS.rec.g, bb = COLORS.rec.b;
+      for (let j = 0; j < rec.n; j++) { rc[3 * j] = br; rc[3 * j + 1] = bg; rc[3 * j + 2] = bb; }
+    } else {
+      const br = COLORS.rec.r, bg = COLORS.rec.g, bb = COLORS.rec.b;
+      const kr = COLORS.bad.r, kg = COLORS.bad.g, kb = COLORS.bad.b, wr = COLORS.warn.r, wg = COLORS.warn.g, wb = COLORS.warn.b;
+      const cr = trimResult.receptorClearance;
+      for (let j = 0; j < rec.n; j++) {
+        const dl = cr[j] * scale;
+        let r = br, g = bg, b = bb;
+        if (dl < target * 2.5) {
+          const w2 = 1 - smooth(target, target * 2.5, dl), t = clamp(dl / target, 0, 1);
+          r = br + (kr + (wr - kr) * t - br) * w2;
+          g = bg + (kg + (wg - kg) * t - bg) * w2;
+          b = bb + (kb + (wb - kb) * t - bb) * w2;
+        }
+        rc[3 * j] = r; rc[3 * j + 1] = g; rc[3 * j + 2] = b;
       }
     }
-    rc[3 * j] = r; rc[3 * j + 1] = g; rc[3 * j + 2] = b;
+    rec.geo.attributes.color.needsUpdate = true;
+    for (let k = 0; k < ligands.length; k++) {
+      colorLigand(ligands[k], rec, scale, target, pocketOffset, mode, mode === 'clearance' ? trimResult.ligandClearance[k] : undefined);
+    }
+    trimSummary = {
+      active: !!trimResult.active, receptorShare: trimResult.receptorShare, fillet: trimResult.fillet,
+      receptorVertices: trimResult.receptorVertices, ligandVertices: trimResult.ligandVertices,
+      maxReceptorMm: trimResult.maxReceptorMm, maxLigandMm: trimResult.maxLigandMm,
+    };
   }
-  rec.geo.attributes.position.needsUpdate = true;
-  rec.geo.attributes.color.needsUpdate = true;
-  for (let k = 0; k < ligands.length; k++) colorLigand(ligands[k], rec, scale, target, pocketOffset, show);
 
   // summary: the worst clearance over all ligands; the fractions are the selected ligand's
   let worst = Infinity;
@@ -134,14 +246,14 @@ export function updateFit(runtime, state) {
   return {
     minClear: ligands.length ? worst : 0,
     tight: sel.tight || 0, contact: sel.contact || 0, buried: sel.buried || 0,
-    ligands: ligStats,
+    ligands: ligStats, trim: trimSummary,
   };
 }
 
 /**
  * Plan a fit adjustment for the selected ligand: enlarge the pocket ('pocket'), shrink the ligand
  * ('lig') or share it ('half', default). Does not mutate `state`; iterates with a temporary fit state
- * and returns { selected, pocketOffset, ligandOffset, stats }.
+ * (including the trim settings) and returns { selected, pocketOffset, ligandOffset, stats }.
  */
 export function solveFitPlan(runtime, state, mode) {
   if (!runtime || !runtime.ligands.length) return null;
@@ -149,18 +261,46 @@ export function solveFitPlan(runtime, state, mode) {
   const fit = state.project.fit;
   const tempFit = {
     ...fit,
+    trim: fit.trim ? { ...fit.trim } : { ...TRIM_DEFAULTS },
     ligands: fit.ligands.map((st) => ({ ...st, pose: { t: st.pose.t.slice(), r: st.pose.r.slice() } })),
   };
   const tempState = { ...state, project: { ...state.project, fit: tempFit } };
+  const trimEnabled = !!(tempFit.trim && tempFit.trim.enabled);
   let stats = null;
-  for (let it = 0; it < 8; it++) {
+  if (!trimEnabled) {
+    for (let it = 0; it < 8; it++) {
+      stats = updateFit(runtime, tempState);
+      const selStats = stats.ligands[selected] || { minClear: 0 };
+      const need = tempFit.target - selStats.minClear;
+      if (Math.abs(need) < 0.004) break;
+      if (mode === 'pocket') tempFit.pocketOffset = clamp(tempFit.pocketOffset + need, 0, 2);
+      else if (mode === 'lig') tempFit.ligands[selected].offset = clamp(tempFit.ligands[selected].offset + need * 1.15, 0, 1.5);
+      else { tempFit.pocketOffset = clamp(tempFit.pocketOffset + need * 0.55, 0, 2); tempFit.ligands[selected].offset = clamp(tempFit.ligands[selected].offset + need * 0.55, 0, 1.5); }
+    }
+    return { selected, pocketOffset: tempFit.pocketOffset, ligandOffset: tempFit.ligands[selected].offset, stats };
+  }
+  // With trim active the local root solve already targets the clearance; offsets trade against trim rather
+  // than increasing clearance monotonically. Track the best conservative stats point instead of chasing the
+  // (margin-reduced) stats target and returning a worse point after the iteration cap.
+  let bestStats = null, bestVal = -Infinity;
+  let bestPocket = tempFit.pocketOffset, bestLig = tempFit.ligands[selected].offset;
+  for (let it = 0; it < 10; it++) {
     stats = updateFit(runtime, tempState);
     const selStats = stats.ligands[selected] || { minClear: 0 };
+    if (selStats.minClear > bestVal + 1e-9) {
+      bestVal = selStats.minClear; bestStats = stats;
+      bestPocket = tempFit.pocketOffset; bestLig = tempFit.ligands[selected].offset;
+    }
     const need = tempFit.target - selStats.minClear;
     if (Math.abs(need) < 0.004) break;
-    if (mode === 'pocket') tempFit.pocketOffset = clamp(tempFit.pocketOffset + need, 0, 2);
-    else if (mode === 'lig') tempFit.ligands[selected].offset = clamp(tempFit.ligands[selected].offset + need * 1.15, 0, 1.5);
-    else { tempFit.pocketOffset = clamp(tempFit.pocketOffset + need * 0.55, 0, 2); tempFit.ligands[selected].offset = clamp(tempFit.ligands[selected].offset + need * 0.55, 0, 1.5); }
+    const p0 = tempFit.pocketOffset, o0 = tempFit.ligands[selected].offset;
+    if (mode === 'pocket') tempFit.pocketOffset = clamp(p0 + need, 0, 2);
+    else if (mode === 'lig') tempFit.ligands[selected].offset = clamp(o0 + need * 1.15, 0, 1.5);
+    else { tempFit.pocketOffset = clamp(p0 + need * 0.55, 0, 2); tempFit.ligands[selected].offset = clamp(o0 + need * 0.55, 0, 1.5); }
+    if (tempFit.pocketOffset === p0 && tempFit.ligands[selected].offset === o0) break;
   }
-  return { selected, pocketOffset: tempFit.pocketOffset, ligandOffset: tempFit.ligands[selected].offset, stats };
+  tempFit.pocketOffset = bestPocket;
+  tempFit.ligands[selected].offset = bestLig;
+  stats = updateFit(runtime, tempState);
+  return { selected, pocketOffset: bestPocket, ligandOffset: bestLig, stats: bestStats || stats };
 }

@@ -112,13 +112,17 @@ try {
     return {
       ready: window.__asm.ready,
       form: !document.getElementById('server-import-block').hidden,
+      formVisible: !!document.getElementById('server-import').offsetParent,
       blob: getComputedStyle(document.getElementById('blob-import')).display,
+      panel: window.__asm.state.session.panel,
+      activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '',
+      serverInImportTab: !!document.querySelector('.tab[data-tab="import"] #server-import-block'),
       welcomeHidden: w ? w.hidden : null,
       welcomeImportHidden: document.getElementById('b-welcome-import') ? document.getElementById('b-welcome-import').hidden : null,
       serverHintHidden: document.getElementById('welcome-server-hint') ? document.getElementById('welcome-server-hint').hidden : null,
     };
   });
-  check('server mode boots model-free with the welcome server hint, upload form and no .blob button', ui.ready === false && ui.form && ui.blob === 'none' && ui.welcomeHidden === false && ui.welcomeImportHidden === true && ui.serverHintHidden === false, JSON.stringify(ui));
+  check('server mode boots model-free in the default 导入 tab with the welcome hint, upload form and no .blob button', ui.ready === false && ui.form && ui.formVisible && ui.blob === 'none' && ui.panel === 'import' && ui.activeTab === 'import' && ui.serverInImportTab && ui.welcomeHidden === false && ui.welcomeImportHidden === true && ui.serverHintHidden === false, JSON.stringify(ui));
   await page.evaluate(() => {
     document.getElementById('in-rec-name').value = '6W63';
     const ligName = document.getElementById('in-lig-name') || document.querySelector('#lig-rows .in-lig-name');
@@ -145,6 +149,9 @@ try {
       gizmoHidden: document.getElementById('gizmo-bar').hidden,
       hint: document.body.innerText.includes('没有找到') || document.getElementById('server-status').textContent.includes('没有找到'),
       status: document.getElementById('server-status').textContent,
+      panel: a.state.session.panel,
+      activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '',
+      modelInfo: document.getElementById('import-model-info').textContent,
     };
   });
   check('loading the prepared model hides the welcome overlay and shows the gizmo bar', m.welcomeHidden === true && m.gizmoHidden === false, JSON.stringify({ welcomeHidden: m.welcomeHidden, gizmoHidden: m.gizmoHidden }));
@@ -152,8 +159,13 @@ try {
   check('meshes are the uploaded ones', m.verts[0] === 74153 && m.verts[1] === 2453, m.verts.join('/'));
   check('no ligand copy in the receptor file: ligand kept at file coordinates, viewer says so', m.found === false && m.hint && m.status.includes('没有找到'), 'found=' + m.found);
   check('fit numbers match the embedded model', Math.abs(m.minClear + 0.6793) < 0.01, m.minClear.toFixed(4));
+  check('loading switches to the fit tab and renders model info in the import tab', m.panel === 'fit' && m.activeTab === 'fit' && m.modelInfo.includes('ASM2') && m.modelInfo.includes('6W63') && m.modelInfo.includes('X77') && m.modelInfo.includes('74153 顶点'), JSON.stringify({ panel: m.panel, active: m.activeTab, info: m.modelInfo }).slice(0, 260));
 
-  // the prepared bundle can be saved through the form (server sends the attachment name)
+  // the prepared bundle can be saved through the import tab (server sends the attachment name)
+  await page.evaluate(() => { document.querySelector('#tabs [data-tab="import"]').click(); });
+  await sleep(100);
+  const importTab = await page.evaluate(() => ({ activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '', saveVisible: !!document.getElementById('b-blob-save').offsetParent }));
+  check('the import tab exposes the prepared bundle save action', importTab.activeTab === 'import' && importTab.saveVisible, JSON.stringify(importTab));
   const save = await page.evaluate(() => {
     const row = document.getElementById('blob-save'), hint = document.getElementById('blob-save-hint'), button = document.getElementById('b-blob-save');
     return { hidden: row.hidden, hint: hint.hidden ? '' : hint.textContent, url: button.dataset.url || '' };
@@ -201,13 +213,18 @@ try {
         welcomeHidden: document.getElementById('welcome').hidden,
         rows: document.querySelectorAll('#lig-list .lig-row').length,
         sub: document.getElementById('brand-sub').textContent,
+        panel: a.state.session.panel,
+        activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '',
+        modelInfo: document.getElementById('import-model-info').textContent,
       };
     });
     check('two ligands: upload, prepare and load finish', st2.includes('已载入'), st2.slice(0, 80));
-    check('two ligands: welcome hides and names/roles from the form load', two.welcomeHidden === true && two.names.join() === stems.join() && two.roles.join() === '配体,辅因子' && two.rows === 2, two.names.join('/') + ' ' + two.roles.join('/'));
+    check('two ligands: welcome hides, fit becomes active and names/roles from the form load', two.welcomeHidden === true && two.names.join() === stems.join() && two.roles.join() === '配体,辅因子' && two.rows === 2 && two.panel === 'fit' && two.activeTab === 'fit' && two.modelInfo.includes(stems[0]) && two.modelInfo.includes(stems[1]), two.names.join('/') + ' ' + two.roles.join('/') + ' | ' + two.panel + '/' + two.activeTab);
     check('two ligands: each keeps its own clearance and the status names both', two.clear.length === 2 && two.clear.every((v) => typeof v === 'number') && two.status.includes(stems[0]) && two.status.includes(stems[1]), two.clear.map((v) => v.toFixed(3)).join(' / '));
-    const save2 = await p2.evaluate(() => ({ hidden: document.getElementById('blob-save').hidden, hint: document.getElementById('blob-save-hint').textContent }));
-    check('two ligands: the bundle can be saved', !save2.hidden && save2.hint.startsWith('model-data-DHFR.blob'), save2.hint);
+    await p2.evaluate(() => { document.querySelector('#tabs [data-tab="import"]').click(); });
+    await sleep(100);
+    const save2 = await p2.evaluate(() => ({ hidden: document.getElementById('blob-save').hidden, hint: document.getElementById('blob-save-hint').textContent, activeTab: document.querySelector('.tab.on') ? document.querySelector('.tab.on').dataset.tab : '', visible: !!document.getElementById('b-blob-save').offsetParent }));
+    check('two ligands: the bundle can be saved from the import tab', !save2.hidden && save2.hint.startsWith('model-data-DHFR.blob') && save2.activeTab === 'import' && save2.visible, save2.hint);
     check('two ligands: no console errors', errors2.length === 0, errors2.slice(0, 3).join(' | '));
   }
 } catch (err) {

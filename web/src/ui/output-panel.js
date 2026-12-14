@@ -42,7 +42,8 @@ export function createOutputPanel(app) {
       const out = app.exportData(id);
       const blob = writeSTL(out.triangles, 1);
       download(blob, out.filename);
-      const warn = out.warnings && out.warnings.length ? '；' + out.warnings.join('；') : '';
+      const extraWarn = (out.warnings || []).filter((w) => !out.summary.includes(w));
+      const warn = extraWarn.length ? '；' + extraWarn.join('；') : '';
       flash(out.summary + warn);
     } catch (err) {
       flash(err && err.message ? err.message : String(err));
@@ -161,9 +162,14 @@ export function createOutputPanel(app) {
         fitCell = '<td class="' + cls + '">' + (o.fitsBed ? '✓' : '✗') + '</td>';
         total += vol;
       }
-      const titleAttr = o.reason ? ' title="' + esc(o.reason) + '"' : '';
+      const warnings = Array.isArray(o.warnings) ? o.warnings : [];
+      const tipParts = [];
+      if (o.reason) tipParts.push(o.reason);
+      for (const w of warnings) tipParts.push(w);
+      const titleAttr = tipParts.length ? ' title="' + esc(tipParts.join('；')) + '"' : '';
+      const labelWarn = warnings.length ? ' data-s="warn"' : '';
       rows += '<tr data-id="' + esc(o.id) + '"' + (o.available ? '' : ' class="off"') + titleAttr + '>' +
-        '<td>' + esc(o.label) + '</td><td class="n">' + dimsText + '</td><td class="n">' + volText + '</td>' + fitCell + '</tr>';
+        '<td' + labelWarn + '>' + esc(o.label) + '</td><td class="n">' + dimsText + '</td><td class="n">' + volText + '</td>' + fitCell + '</tr>';
     }
     if (!rows) rows = '<tr><td colspan="4" class="empty">载入模型后显示输出部件</td></tr>';
     rows += '<tr class="total"><td>合计</td><td class="n"></td><td class="n">' + num(total, 1) + ' cm³</td><td></td></tr>';

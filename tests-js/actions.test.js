@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createApp } from '../web/src/app/app.js';
+import { IMPORT_PALETTE } from '../web/src/app/actions.js';
 import { encodeSTL } from '../web/src/domain/manufacturing/stl.js';
 import { readFixture, loadApp } from './_helpers.js';
 
@@ -14,6 +15,7 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   const st = app.state;
   // dirty every slice / session / view setting
   st.project.fit.pocketOffset = 0.5;
+  st.project.fit.trim = { enabled: true, receptorShare: 0.3, fillet: 2.5 };
   st.project.fit.ligands[0].scale = 0.9;
   st.project.fit.ligands[0].offset = 0.2;
   st.project.fit.ligands[0].pose.t = [1, 2, 3];
@@ -22,6 +24,11 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   st.project.split.anchor = [1, 1, 1];
   st.project.connectors.magnets = [{ id: 9 }];
   st.project.connectors.dowel.enabled = true;
+  st.project.connectors.dowel.az = 40;
+  st.project.connectors.dowel.el = 55;
+  st.project.connectors.dowel.axis = 'mid';
+  st.project.connectors.dowel.offU = 12;
+  st.project.connectors.dowel.offV = -9;
   st.project.stand.enabled = true;
   st.project.manufacturing.printer = 'ender3';
   st.project.manufacturing.nozzle = 0.6;
@@ -35,7 +42,9 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   st.session.nextMagnetId = 12;
   st.view.explode = 9;
   st.view.showA = false;
-  st.view.showColor = false;
+  st.view.colorMode = 'mono';
+  st.view.projection = 'orthographic';
+  st.view.autoRotate = true;
   st.view.recOpacity = 0.7;
 
   const model = await app.actions.loadBundle(readFixture('single'));
@@ -44,6 +53,7 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   const next = app.state;
   assert.notEqual(next, st);
   assert.equal(next.project.fit.pocketOffset, 0);
+  assert.deepEqual(next.project.fit.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
   assert.equal(next.project.fit.ligands[0].scale, 1);
   assert.equal(next.project.fit.ligands[0].offset, 0);
   assert.deepEqual(next.project.fit.ligands[0].pose.t, [0, 0, 0]);
@@ -56,6 +66,11 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   assert.ok(near(next.project.split.el, seeded.el, 1e-9));
   assert.deepEqual(next.project.connectors.magnets, []);
   assert.equal(next.project.connectors.dowel.enabled, false);
+  assert.equal(next.project.connectors.dowel.az, 0);
+  assert.equal(next.project.connectors.dowel.el, 90);
+  assert.equal(next.project.connectors.dowel.axis, 'com');
+  assert.equal(next.project.connectors.dowel.offU, 0);
+  assert.equal(next.project.connectors.dowel.offV, 0);
   assert.equal(next.project.stand.enabled, false);
   // kept preference
   assert.equal(next.project.manufacturing.printer, 'ender3');
@@ -70,7 +85,9 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   assert.equal(next.session.nextMagnetId, 1);
   assert.equal(next.view.explode, 0);
   assert.equal(next.view.showA, true);
-  assert.equal(next.view.showColor, true);
+  assert.equal(next.view.colorMode, 'clearance');
+  assert.equal(next.view.projection, 'perspective');
+  assert.equal(next.view.autoRotate, false);
   assert.equal(next.view.recOpacity, 0.38);
   assert.ok(near(app.derived.fit.minClear, -0.6793003086776193, 1e-6));
   assert.equal(app.derived.magnets.length, 0);
@@ -162,6 +179,9 @@ test('actions: importFiles parses STL parts without DOM and records errors', asy
   assert.deepEqual(res[0].import.r, [0, 0, 0]);
   assert.ok(near(res[0].import.dims[0], 2, 1e-6) && near(res[0].import.dims[1], 2, 1e-6));
   assert.equal(res[0].import.volume, 0);
+  assert.equal(res[0].import.color, IMPORT_PALETTE[0]);
+  assert.equal(res[0].import.opacity, 1);
+  assert.equal(res[0].import.wireframe, false);
   assert.equal(res[1].ok, false);
   assert.equal(res[1].name, 'bad.xyz');
   assert.equal(res[1].error, '不支持的格式');
@@ -173,10 +193,16 @@ test('actions: importFiles parses STL parts without DOM and records errors', asy
   const next = app.actions.applyProjectDocument(doc);
   assert.equal(next.session.imports.length, 1);
   assert.equal(next.session.nextImportId, 2);
-  // subsequent imports continue numbering
+  assert.equal(next.session.imports[0].color, IMPORT_PALETTE[0]);
+  assert.equal(next.session.imports[0].opacity, 1);
+  assert.equal(next.session.imports[0].wireframe, false);
+  // subsequent imports continue numbering and cycle the style palette
   const res2 = await app.actions.importFiles(null, [], file);
   assert.equal(res2.length, 1);
   assert.equal(res2[0].id, 2);
+  assert.equal(res2[0].import.color, IMPORT_PALETTE[1]);
+  assert.equal(res2[0].import.opacity, 1);
+  assert.equal(res2[0].import.wireframe, false);
   assert.equal(app.state.session.nextImportId, 3);
 });
 

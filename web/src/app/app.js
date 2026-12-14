@@ -2,10 +2,8 @@ import { V3 } from '../domain/units.js';
 import { splitN, splitAnchor, splitCenter, splitD } from '../domain/split/split.js';
 import { standMatrix as domainStandMatrix, standUp as domainStandUp } from '../domain/stand/stand.js';
 import { buildHalf } from '../domain/split/half.js';
-import {
-  dowelInfo as domainDowelInfo, dowelBaseTris as domainDowelBaseTris,
-  dowelPreviewTris as domainDowelPreviewTris, dowelHalfSdfTris as domainDowelHalfSdfTris,
-} from '../domain/connectors/dowel.js';
+// Namespace import keeps the app compatible while dowel-core rolls out the generalized dowel API.
+import * as dowelDomain from '../domain/connectors/dowel.js';
 import { exportOutput } from '../domain/manufacturing/outputs.js';
 import { march as domainMarch, visibleRec as domainVisibleRec } from '../domain/picking.js';
 import { createStore } from './store.js';
@@ -100,21 +98,25 @@ export function createApp() {
     standMatrix() { return derived.stand ? domainStandMatrix(derived.stand) : null; },
     standUp() { return domainStandUp(store.getState().project.stand); },
     dowelPlan() { return derived.dowel; },
+    dowelMatrix() {
+      if (!derived.dowel) return null;
+      return typeof dowelDomain.dowelMatrix === 'function' ? dowelDomain.dowelMatrix(derived.dowel) : null;
+    },
     dowelInfo() {
       if (!runtime || !derived.dowel) return null;
-      return domainDowelInfo(store.getState(), runtime, derived.dowel);
+      return dowelDomain.dowelInfo(store.getState(), runtime, derived.dowel);
     },
     dowelBaseTris() {
       if (!runtime || !derived.dowel) return null;
-      return domainDowelBaseTris(store.getState(), runtime, derived.dowel);
+      return dowelDomain.dowelBaseTris(store.getState(), runtime, derived.dowel);
     },
     dowelPreviewTris() {
       if (!runtime || !derived.dowel) return null;
-      return domainDowelPreviewTris(store.getState(), runtime, derived.dowel);
+      return dowelDomain.dowelPreviewTris(store.getState(), runtime, derived.dowel);
     },
     dowelHalfSdfTris(side) {
       if (!runtime || !derived.dowel) return null;
-      return domainDowelHalfSdfTris(store.getState(), runtime, side, derived.dowel);
+      return dowelDomain.dowelHalfSdfTris(store.getState(), runtime, side, derived.dowel);
     },
 
     exportData(id) {

@@ -15,8 +15,11 @@ import {
 } from '../domain/connectors/magnets.js';
 import { buildProjectDocument as buildDoc, applyProjectDocument as applyDoc } from './project.js';
 
+// Small deterministic palette for external-part style defaults (hex strings).
+export const IMPORT_PALETTE = ['#2ed1c2', '#7aa2ff', '#c58bff', '#ff9e64', '#9be564', '#f78fb3'];
+
 // Parse an imported STL / 3MF / OBJ file into a THREE object with dimensions and volume (headless).
-async function parseImportFile(file, index) {
+async function parseImportFile(file, index, color) {
   const buf = await file.arrayBuffer(), ext = String(file.name).split('.').pop().toLowerCase();
   let obj;
   if (ext === 'stl') {
@@ -32,7 +35,10 @@ async function parseImportFile(file, index) {
   } else {
     throw new Error('不支持的格式');
   }
-  const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL((index * 0.37) % 1, 0.55, 0.62), roughness: 0.55, metalness: 0.05 });
+  const mat = new THREE.MeshStandardMaterial({
+    color: color ? new THREE.Color(color) : new THREE.Color().setHSL((index * 0.37) % 1, 0.55, 0.62),
+    roughness: 0.55, metalness: 0.05,
+  });
   let vol = 0;
   obj.traverse((o) => {
     if (!o.isMesh) return;
@@ -73,6 +79,8 @@ export function createActions(app) {
         next.project.split.az = angles.az;
         next.project.split.el = angles.el;
       }
+      // Model loaded: session defaults to the import tab but loading switches to the fit tab.
+      next.session.panel = 'fit';
       app._setRuntime(rt);
       store.replace(next, ['model', 'all']);
       return model;
@@ -94,8 +102,10 @@ export function createActions(app) {
 
     resetFit() {
       store.update(['fit'], (s) => {
-        s.project.fit.pocketOffset = 0;
-        for (const st of s.project.fit.ligands) { st.scale = 1; st.offset = 0; }
+        const fit = s.project.fit;
+        fit.pocketOffset = 0;
+        for (const st of fit.ligands) { st.scale = 1; st.offset = 0; }
+        fit.trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
       });
     },
 
@@ -253,11 +263,12 @@ export function createActions(app) {
       const created = [], results = [];
       for (const file of files) {
         const id = nextId;
+        const color = IMPORT_PALETTE[(id - 1) % IMPORT_PALETTE.length];
         try {
-          const { obj, dims, volume } = await parseImportFile(file, id);
+          const { obj, dims, volume } = await parseImportFile(file, id, color);
           const im = {
             id, name: file.name, obj, k: 1 / scale, t: [0, 0, 0], r: [0, 0, 0],
-            dims, volume, visible: true,
+            dims, volume, visible: true, color, opacity: 1, wireframe: false,
           };
           nextId++;
           created.push(im);

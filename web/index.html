@@ -44,42 +44,8 @@
   </header>
 
   <aside class="panel left" aria-label="模型与部件">
-    <section class="group" aria-label="项目与模型">
-      <h3>项目与模型</h3>
-      <p class="desc">载入离线模型数据与工程文件；模型也可由本地服务器预处理。</p>
-      <div id="blob-import" class="asset-drop">
-        <button type="button" id="b-blob" class="primary" title="选择本地 .blob 模型数据文件">导入模型数据 (.blob)</button>
-        <input type="file" id="f-blob" accept=".blob" hidden>
-        <p class="hint tight">离线模型数据 · 支持 ASM1 / ASM2</p>
-      </div>
-      <div class="project-block">
-        <div class="subhead">工程文件</div>
-        <div class="btnrow flush project-actions">
-          <button type="button" id="b-config-in" title="载入工程 JSON 文件（兼容旧版配置）">导入工程</button>
-          <button type="button" id="b-config" title="把当前工程参数导出为工程 JSON 文件">导出工程</button>
-        </div>
-        <input type="file" id="f-config" accept=".json,application/json" hidden>
-        <p class="hint drop-hint">拖入 <b>.blob</b> 模型 / <b>.json</b> 工程 / <b>STL·3MF·OBJ</b> 外部部件</p>
-      </div>
-      <div id="server-import-block" hidden>
-        <p class="server-head">导入受体 / 配体模型</p>
-        <form id="server-import" class="server-import" novalidate>
-          <div class="row"><label for="f-rec-model">受体模型</label><input type="file" id="f-rec-model" required></div>
-          <div class="row"><label for="in-rec-name">受体名称</label><input type="text" id="in-rec-name" placeholder="默认取文件名"></div>
-          <div id="lig-rows"></div>
-          <div class="btnrow"><button type="button" id="b-add-lig">添加配体</button></div>
-          <div class="row"><label for="s-units">单位</label><select id="s-units"><option value="auto">自动</option><option value="angstrom">Å</option><option value="mm">mm</option></select></div>
-          <div class="btnrow"><button type="submit" id="b-server-prepare" class="primary">生成并载入</button></div>
-          <div class="btnrow" id="blob-save" hidden><button type="button" id="b-blob-save" class="primary">保存模型数据 (.blob)</button></div>
-          <p class="hint" id="blob-save-hint" hidden></p>
-          <p class="hint server-status" id="server-status" role="status" aria-live="polite"></p>
-        </form>
-      </div>
-    </section>
-
     <section class="group" aria-label="部件树">
       <h3>部件树</h3>
-      <p class="desc">勾选控制显隐，点击配体切换当前配合对象。</p>
       <div class="part-tree">
         <div class="part">
           <div class="part-head">
@@ -88,22 +54,8 @@
             <span class="dim" id="d-rec"></span>
             <label class="check" title="显示 / 隐藏受体"><input type="checkbox" id="c-rec" checked aria-label="显示受体"></label>
           </div>
-          <div class="row">
-            <label for="r-rec-op">透明度</label>
-            <input type="range" id="r-rec-op" min="0.05" max="1" step="0.01" value="0.38">
-            <output id="o-rec-op"></output>
-            <span class="unit">%</span>
-          </div>
         </div>
         <div id="lig-list" class="lig-list"></div>
-        <div class="part">
-          <div class="row">
-            <label for="r-lig-op">配体透明度</label>
-            <input type="range" id="r-lig-op" min="0.05" max="1" step="0.01" value="1">
-            <output id="o-lig-op"></output>
-            <span class="unit">%</span>
-          </div>
-        </div>
         <div class="part">
           <div class="part-head">
             <span class="sw" style="background:#c56bff"></span>
@@ -125,22 +77,24 @@
 
     <section class="group" aria-label="显示">
       <h3>显示</h3>
-      <div class="toggle-grid">
-        <label class="check"><input type="checkbox" id="c-color" checked><span>间隙着色</span></label>
+      <div class="subhead">受体样式</div>
+      <div class="chips rec-styles" id="rec-styles" role="group" aria-label="受体样式">
+        <button type="button" data-rec-style="solid">实体</button>
+        <button type="button" data-rec-style="translucent" class="on">半透明</button>
+        <button type="button" data-rec-style="ghost">幽灵</button>
+        <button type="button" data-rec-style="wire">线框</button>
+      </div>
+      <div class="subhead">透明度</div>
+      <div class="row"><label for="r-rec-op">受体透明度</label><input type="range" id="r-rec-op" min="0.05" max="1" step="0.01" value="0.38"><output id="o-rec-op"></output><span class="unit">%</span></div>
+      <div class="row"><label for="r-lig-op">配体透明度</label><input type="range" id="r-lig-op" min="0.05" max="1" step="0.01" value="1"><output id="o-lig-op"></output><span class="unit">%</span></div>
+      <div class="subhead">视图</div>
+      <div class="row"><label for="s-color-mode">配色</label><select id="s-color-mode"><option value="clearance">间隙着色</option><option value="part">分色</option><option value="mono">素模</option></select></div>
+      <div class="row"><label for="s-projection">投影</label><select id="s-projection"><option value="perspective">透视</option><option value="orthographic">正交</option></select></div>
+      <div class="toggle-grid display-toggles">
         <label class="check"><input type="checkbox" id="c-bed" checked><span>打印床</span></label>
         <label class="check"><input type="checkbox" id="c-axes" checked><span>坐标轴</span></label>
-        <label class="check"><input type="checkbox" id="c-wire"><span>受体线框</span></label>
+        <label class="check"><input type="checkbox" id="c-autorotate"><span>自动旋转</span></label>
       </div>
-    </section>
-
-    <section class="group" aria-label="外部部件">
-      <h3>外部部件 <span class="tag">仅预览</span></h3>
-      <p class="desc">叠加 STL / 3MF / OBJ 外部部件，仅用于预览参照，不随装配导出。</p>
-      <div class="btnrow flush">
-        <button type="button" id="b-import">导入 STL / 3MF / OBJ</button>
-      </div>
-      <input type="file" id="f-import" accept=".stl,.3mf,.obj" multiple hidden>
-      <div id="import-list" class="mag-list stack"><div class="empty">尚未导入外部部件</div></div>
     </section>
   </aside>
 
@@ -152,11 +106,11 @@
       <div class="welcome-card">
         <p class="welcome-kicker">ASSEMBLY GAUGE</p>
         <h2 class="welcome-title">从模型数据开始</h2>
-        <p class="welcome-text">导入离线模型数据（.blob）或工程文件（.json），即可预览装配、拆分、连接件与打印输出。所有处理都在本机完成。</p>
+        <p class="welcome-text">导入模型数据或工程文件即可开始。</p>
         <div class="welcome-actions">
           <button type="button" id="b-welcome-import" class="primary">导入模型数据 (.blob)</button>
         </div>
-        <p class="hint welcome-server" id="welcome-server-hint" hidden>本地服务模式：请使用左侧“导入受体 / 配体模型”表单生成模型。</p>
+        <p class="hint welcome-server" id="welcome-server-hint" hidden>本地服务模式：请在“导入”页填写受体 / 配体模型表单。</p>
         <ul class="welcome-facts">
           <li>支持 ASM1 / ASM2</li>
           <li>离线可用</li>
@@ -200,17 +154,64 @@
       <div class="verdict" id="v-out" data-s="idle" title="输出检查结论"><span class="k">输出</span><span class="v">—</span></div>
     </div>
     <nav class="tabs" id="tabs" aria-label="功能分区">
-      <button type="button" data-tab="fit" class="on">配合</button>
+      <button type="button" data-tab="import" class="on">导入</button>
+      <button type="button" data-tab="fit">配合</button>
       <button type="button" data-tab="split">拆分</button>
       <button type="button" data-tab="connectors">连接</button>
       <button type="button" data-tab="stand">支架</button>
       <button type="button" data-tab="output">输出</button>
     </nav>
 
-    <section class="tab on" data-tab="fit" aria-label="配合">
+    <section class="tab on" data-tab="import" aria-label="导入">
+      <header class="domain-head">
+        <h2><span class="idx">00</span>导入</h2>
+      </header>
+      <div class="tab-body">
+        <p class="import-drop">拖入 <b>.blob</b> / <b>.json</b> / <b>STL·3MF·OBJ</b></p>
+        <div class="group">
+          <h3>模型 <span class="tag">ASM1 / ASM2</span></h3>
+          <div id="blob-import" class="asset-drop">
+            <button type="button" id="b-blob" class="primary" title="选择本地 .blob 模型数据文件">导入模型数据 (.blob)</button>
+            <input type="file" id="f-blob" accept=".blob" hidden>
+          </div>
+          <div id="server-import-block" hidden>
+            <p class="server-head">导入受体 / 配体模型</p>
+            <form id="server-import" class="server-import" novalidate>
+              <div class="row"><label for="f-rec-model">受体模型</label><input type="file" id="f-rec-model" required></div>
+              <div class="row"><label for="in-rec-name">受体名称</label><input type="text" id="in-rec-name" placeholder="默认取文件名"></div>
+              <div id="lig-rows"></div>
+              <div class="btnrow"><button type="button" id="b-add-lig">添加配体</button></div>
+              <div class="row"><label for="s-units">单位</label><select id="s-units"><option value="auto">自动</option><option value="angstrom">Å</option><option value="mm">mm</option></select></div>
+              <div class="btnrow"><button type="submit" id="b-server-prepare" class="primary">生成并载入</button></div>
+              <div class="btnrow" id="blob-save" hidden><button type="button" id="b-blob-save" class="primary">保存模型数据 (.blob)</button></div>
+              <p class="hint" id="blob-save-hint" hidden></p>
+              <p class="hint server-status" id="server-status" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+          <div id="import-model-info" class="model-info"></div>
+        </div>
+        <div class="group">
+          <h3>工程 <span class="tag">asm-project.json</span></h3>
+          <div class="btnrow flush project-actions">
+            <button type="button" id="b-config-in" title="载入工程 JSON 文件（兼容旧版配置）">导入工程</button>
+            <button type="button" id="b-config" title="把当前工程参数导出为工程 JSON 文件">导出工程</button>
+          </div>
+          <input type="file" id="f-config" accept=".json,application/json" hidden>
+        </div>
+        <div class="group">
+          <h3>外部部件 <span class="tag">仅预览，不导出</span></h3>
+          <div class="btnrow flush">
+            <button type="button" id="b-import">导入 STL / 3MF / OBJ</button>
+          </div>
+          <input type="file" id="f-import" accept=".stl,.3mf,.obj" multiple hidden>
+          <div id="import-list" class="mag-list stack"><div class="empty">尚未导入外部部件</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab" data-tab="fit" aria-label="配合">
       <header class="domain-head">
         <h2><span class="idx">01</span>配合</h2>
-        <p class="domain-desc">确定打印比例与配合间隙，消除配体与受体口袋的干涉。</p>
       </header>
       <div class="tab-body">
         <div class="group">
@@ -231,6 +232,15 @@
             <button type="button" id="b-auto-lig" title="只把配体表面内缩到刚好达到目标间隙">只缩配体</button>
             <button type="button" id="b-fit-reset" class="ghost" title="复位配体缩放、内缩与口袋偏移">复位</button>
           </div>
+        </div>
+        <div class="group">
+          <div class="card-head">
+            <h3>局部修形</h3>
+            <label class="check inline-check" title="启用局部修形"><input type="checkbox" id="c-trim"><span>启用局部修形</span></label>
+          </div>
+          <div class="row"><label for="r-trim-share">受体削除</label><input type="range" id="r-trim-share" min="0" max="100" step="1" value="50"><output id="o-trim-share"></output><span class="unit">%</span></div>
+          <div class="row"><label for="r-trim-fillet">过渡圆角</label><input type="range" id="r-trim-fillet" min="0" max="5" step="0.1" value="1.5"><output id="o-trim-fillet"></output><span class="unit">mm</span></div>
+          <p class="hint trim-info" id="trim-info" role="status" aria-live="polite"></p>
         </div>
         <div class="group">
           <h3 id="h-pose-title">配体位姿</h3>
@@ -271,7 +281,6 @@
     <section class="tab" data-tab="split" aria-label="拆分">
       <header class="domain-head">
         <h2><span class="idx">02</span>拆分</h2>
-        <p class="domain-desc">用切面把受体分为 A / B 两半，并预览爆炸距离与碎块风险。</p>
       </header>
       <div class="tab-body">
         <div class="group">
@@ -291,7 +300,6 @@
             <button type="button" data-p="z" title="沿 Z 轴法向切分">Z</button>
             <button type="button" data-p="flip" title="反转切面法向，交换 A / B 半">反转</button>
           </div>
-          <p class="hint">推荐预设来自模型分析结果；切换当前配体会固定切面锚点。</p>
         </div>
         <div class="group">
           <h3>拆分预览</h3>
@@ -323,7 +331,6 @@
     <section class="tab" data-tab="connectors" aria-label="连接">
       <header class="domain-head">
         <h2><span class="idx">03</span>连接</h2>
-        <p class="domain-desc">磁铁连接与立柱底座两套独立连接件，可分别用于切面或整件支撑。</p>
       </header>
       <div class="tab-body">
         <div class="group">
@@ -342,7 +349,6 @@
             <button type="button" data-d="8" data-h="3">8×3</button>
             <button type="button" data-d="10" data-h="2">10×2</button>
           </div>
-          <p class="hint">切面点选生成 A / B 半成对磁铁；表面点选生成嵌入受体或配体的磁铁。</p>
         </div>
         <div class="group">
           <div class="card-head"><h3>磁铁孔</h3><span class="tag">导出打孔</span></div>
@@ -360,7 +366,14 @@
             <h3>立柱底座</h3>
             <label class="check inline-check" title="启用立柱底座连接"><input type="checkbox" id="c-dowel"><span>启用</span></label>
           </div>
-          <p class="desc tight">独立于展示支架：在受体内打孔并生成可插拔的底板与立柱。</p>
+          <div class="subhead">底面朝向</div>
+          <div class="row"><label for="r-d-az">底面方位</label><input type="range" id="r-d-az" min="0" max="360" step="1" value="0"><output id="o-d-az"></output><span class="unit">°</span></div>
+          <div class="row"><label for="r-d-el">底面仰角</label><input type="range" id="r-d-el" min="-90" max="90" step="1" value="90"><output id="o-d-el"></output><span class="unit">°</span></div>
+          <div class="subhead">中心位置</div>
+          <div class="row"><label for="s-d-axis">底座中心</label><select id="s-d-axis"><option value="com">重心</option><option value="mid">投影中心</option><option value="low">最低点</option></select></div>
+          <div class="row"><label for="r-d-ou">中心偏移 X</label><input type="range" id="r-d-ou" min="-60" max="60" step="0.5" value="0"><output id="o-d-ou"></output><span class="unit">mm</span></div>
+          <div class="row"><label for="r-d-ov">中心偏移 Y</label><input type="range" id="r-d-ov" min="-60" max="60" step="0.5" value="0"><output id="o-d-ov"></output><span class="unit">mm</span></div>
+          <div class="subhead">孔与底板</div>
           <div class="row"><label for="r-pdia">立柱直径</label><input type="range" id="r-pdia" min="2" max="12" step="0.5" value="6"><output id="o-pdia"></output><span class="unit">mm</span></div>
           <div class="row"><label for="r-pdep">孔深</label><input type="range" id="r-pdep" min="1" max="8" step="0.5" value="3"><output id="o-pdep"></output><span class="unit">mm</span></div>
           <div class="row"><label for="r-pgap">孔壁间隙</label><input type="range" id="r-pgap" min="0" max="0.5" step="0.01" value="0.15"><output id="o-pgap"></output><span class="unit">mm</span></div>
@@ -375,13 +388,11 @@
     <section class="tab" data-tab="stand" aria-label="支架">
       <header class="domain-head">
         <h2><span class="idx">04</span>支架</h2>
-        <p class="domain-desc">生成形状匹配的展示支架，作为独立打印件与装配体配合展示。</p>
       </header>
       <div class="tab-body">
         <div class="group">
           <h3>展示支架</h3>
           <label class="check check-lg"><input type="checkbox" id="c-stand"><span>启用展示支架</span></label>
-          <p class="desc tight">与“连接”中的立柱底座相互独立，导出为单独 STL 部件。</p>
         </div>
         <div class="group">
           <h3>放置方向</h3>
@@ -414,7 +425,6 @@
     <section class="tab" data-tab="output" aria-label="输出">
       <header class="domain-head">
         <h2><span class="idx">05</span>输出</h2>
-        <p class="domain-desc">检查各打印部件的尺寸与床面适配，并导出 STL 与磁铁位点清单。</p>
       </header>
       <div class="tab-body">
         <div class="group">
@@ -435,7 +445,6 @@
             <thead><tr><th>部件</th><th>X × Y × Z (mm)</th><th>体积</th><th>适配</th></tr></thead>
             <tbody id="dims-body"></tbody>
           </table>
-          <p class="hint">“适配”按当前打印床尺寸检查；导出前请确认全部为 ✓。</p>
         </div>
         <div class="group">
           <h3>导出打印件</h3>
@@ -447,7 +456,6 @@
               <button type="button" id="b-stl-b" title="导出 B 半 STL（需先启用拆分）">B 半 STL</button>
             </div>
             <label class="check export-check"><input type="checkbox" id="c-facedown" checked><span>切面朝下导出（切面贴床、水平居中）</span></label>
-            <p class="hint">适用于 A / B 半导出；启用立柱底座时按共用坐标导出，不做切面朝下变换。</p>
           </div>
           <div class="export-group">
             <div class="subhead">配体</div>
@@ -465,7 +473,6 @@
             <div class="btnrow flush">
               <button type="button" id="b-mag-export" class="full" title="导出磁铁位置、朝向与极性清单（JSON）">导出磁铁位点</button>
             </div>
-            <p class="hint">包含各磁铁的中心、轴向、直径、厚度与极性，供装配时核对。</p>
           </div>
         </div>
       </div>

@@ -6,6 +6,7 @@ import { hostLigand, magnetWorld, checkMagnet, magnetStatus } from '../domain/co
 import { standKey, standPlan } from '../domain/stand/stand.js';
 import { dowelPlan } from '../domain/connectors/dowel.js';
 import { outputMetadata } from '../domain/manufacturing/outputs.js';
+import { TRIM_DEFAULTS } from '../domain/fit/trim.js';
 
 // Derived state pipeline with dependency-key caching/invalidation.
 // Heavy geometry (fit/positions/colours, stand plan, dowel plan, magnet checks, half fragments) is
@@ -16,7 +17,7 @@ export function createDeriver() {
   let generation = 0;
   let current = null;
   const cache = {
-    fitKey: null, fitLigands: [], minClear: 0,
+    fitKey: null, fitLigands: [], minClear: 0, trimSummary: null,
     splitKey: null, split: null,
     magnetKey: null, magnetChecks: new Map(),
     standKey: null, stand: null,
@@ -28,7 +29,7 @@ export function createDeriver() {
   function reset(rt) {
     runtime = rt || null;
     generation++;
-    cache.fitKey = null; cache.fitLigands = []; cache.minClear = 0;
+    cache.fitKey = null; cache.fitLigands = []; cache.minClear = 0; cache.trimSummary = null;
     cache.splitKey = null; cache.split = null;
     cache.magnetKey = null; cache.magnetChecks = new Map();
     cache.standKey = null; cache.stand = null;
@@ -36,6 +37,13 @@ export function createDeriver() {
     cache.outputsKey = null; cache.outputs = [];
     cache.fragKey = null; cache.frag = { A: null, B: null };
     current = null;
+  }
+
+  function defaultTrimSummary(state) {
+    const t = (state.project.fit && state.project.fit.trim) || {};
+    const share = typeof t.receptorShare === 'number' && Number.isFinite(t.receptorShare) ? clamp(t.receptorShare, 0, 1) : TRIM_DEFAULTS.receptorShare;
+    const fillet = typeof t.fillet === 'number' && Number.isFinite(t.fillet) ? clamp(t.fillet, 0, 5) : TRIM_DEFAULTS.fillet;
+    return { active: false, receptorShare: share, fillet, receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0 };
   }
 
   function emptySplit(state) {
@@ -48,7 +56,7 @@ export function createDeriver() {
   function update(state, _changed) {
     if (!runtime || !runtime.receptor) {
       current = {
-        fit: { minClear: 0, tight: 0, contact: 0, buried: 0, ligands: [] },
+        fit: { minClear: 0, tight: 0, contact: 0, buried: 0, ligands: [], trim: defaultTrimSummary(state) },
         split: emptySplit(state),
         fragments: { A: null, B: null }, magnets: [], stand: null, dowel: null, outputs: [],
       };
@@ -58,17 +66,20 @@ export function createDeriver() {
     const ligands = runtime.ligands, nLig = ligands.length;
     const selected = clamp(Math.round((state.session && state.session.selectedLigand) || 0), 0, Math.max(0, nLig - 1));
 
-    // ---- fit: heavy pose/position/clearance/colour pass keyed by fit geometry + showColor
+    // ---- fit: heavy pose/position/clearance/colour pass keyed by fit geometry + trim + colorMode
+    const trim = fit.trim || TRIM_DEFAULTS;
     const fk = JSON.stringify([
       generation, fit.scale, fit.target, fit.pocketOffset,
       fit.ligands.map((st) => [st.scale, st.offset, st.pose.t, st.pose.r]),
-      state.view ? state.view.showColor !== false : true,
+      [!!trim.enabled, trim.receptorShare, trim.fillet],
+      state.view ? (state.view.colorMode ?? 'clearance') : 'clearance',
     ]);
     if (fk !== cache.fitKey) {
       const res = updateFit(runtime, state);
       cache.fitKey = fk;
       cache.fitLigands = res.ligands;
       cache.minClear = res.minClear;
+      cache.trimSummary = res.trim || defaultTrimSummary(state);
     }
     const ligStats = cache.fitLigands;
     const sel = ligStats[selected] || { minClear: 0, tight: 0, contact: 0, buried: 0 };
@@ -76,6 +87,7 @@ export function createDeriver() {
       minClear: nLig ? cache.minClear : 0,
       tight: sel.tight || 0, contact: sel.contact || 0, buried: sel.buried || 0,
       ligands: ligStats.map((s) => ({ minClear: s.minClear, tight: s.tight, contact: s.contact, buried: s.buried })),
+      trim: cache.trimSummary || defaultTrimSummary(state),
     };
 
     // ---- split plane and volume share
@@ -134,8 +146,9 @@ export function createDeriver() {
       };
     });
 
-    // ---- shape-matched display stand plan
-    const standK = generation + '|' + standKey(state, runtime);
+    // ---- shape-matched display stand plan (trim changes runtime geometry, so include it in the key)
+    const trimKey = [!!trim.enabled, trim.receptorShare, trim.fillet, fit.target];
+    const standK = generation + '|' + standKey(state, runtime) + '|' + JSON.stringify(trimKey);
     if (standK !== cache.standKey) {
       cache.standKey = standK;
       cache.stand = state.project.stand.enabled ? standPlan(state, runtime) : null;
@@ -145,8 +158,10 @@ export function createDeriver() {
     const dw = state.project.connectors.dowel;
     const dk = JSON.stringify([
       generation, dw.enabled, dw.diameter, dw.depth, dw.gap, dw.baseDiameter, dw.baseThickness,
+      dw.az, dw.el, dw.axis, dw.offU, dw.offV,
       sp.enabled, sp.az, sp.el, sp.offset, sp.anchor, selected,
       fit.scale, fit.pocketOffset, fit.ligands.map((st) => [st.scale, st.offset, st.pose.t, st.pose.r]),
+      trimKey,
       cm.holeGap,
       mags.map((m) => [m.id, m.host, m.pos, m.axis, m.radius, m.height, m.pole, m.uv, m.pair, m.outer]),
     ]);
@@ -166,7 +181,7 @@ export function createDeriver() {
     if (!sp.enabled) {
       if (cache.fragKey !== null) { cache.fragKey = null; cache.frag = { A: null, B: null }; }
     } else {
-      const fkey = JSON.stringify([generation, sp.az, sp.el, sp.offset, sp.anchor, selected, fit.scale, fit.pocketOffset]);
+      const fkey = fragmentKeyOf(state);
       if (fkey !== cache.fragKey) { cache.fragKey = fkey; cache.frag = { A: null, B: null }; }
     }
 
@@ -185,7 +200,13 @@ export function createDeriver() {
   function fragmentKeyOf(state) {
     const fit = state.project.fit, sp = state.project.split;
     const selected = clamp(Math.round((state.session && state.session.selectedLigand) || 0), 0, Math.max(0, runtime && runtime.ligands ? runtime.ligands.length - 1 : 0));
-    return JSON.stringify([generation, sp.az, sp.el, sp.offset, sp.anchor, selected, fit.scale, fit.pocketOffset]);
+    const t = fit.trim || TRIM_DEFAULTS;
+    return JSON.stringify([
+      generation, sp.az, sp.el, sp.offset, sp.anchor, selected,
+      fit.scale, fit.target, fit.pocketOffset,
+      fit.ligands.map((st) => [st.scale, st.offset, st.pose.t, st.pose.r]),
+      [!!t.enabled, t.receptorShare, t.fillet],
+    ]);
   }
 
   function fragments(state, side) {

@@ -227,11 +227,12 @@ test('fit: actions.solveFit updates state and derived, resetFit restores raw fit
   assert.ok(near(app.derived.fit.minClear, raw, 1e-9));
 });
 
-test('fit: colorLigand / updateFit honour showColor and derived caching', async () => {
+test('fit: colorLigand / updateFit honour colorMode and derived caching', async () => {
   const app = await loadApp('single');
   const rec = app.runtime.receptor, L = app.runtime.ligands[0];
-  app.store.update(['view'], (s) => { s.view.showColor = false; });
-  // all vertices use the flat base colours when clearance colouring is off
+  const mono = COLORS.mono;
+  // 'part': flat receptor base colour + ligand tint
+  app.store.update(['view'], (s) => { s.view.colorMode = 'part'; });
   for (let i = 0; i < 30; i++) {
     assert.ok(near(rec.colors[3 * i], COLORS.rec.r, 1e-6));
     assert.ok(near(rec.colors[3 * i + 1], COLORS.rec.g, 1e-6));
@@ -240,34 +241,41 @@ test('fit: colorLigand / updateFit honour showColor and derived caching', async 
     assert.ok(near(L.colors[3 * i + 1], L.tint.g, 1e-6));
     assert.ok(near(L.colors[3 * i + 2], L.tint.b, 1e-6));
   }
-  const statsOff = { ...app.derived.fit };
-  app.store.update(['view'], (s) => { s.view.showColor = true; });
-  assert.ok(near(app.derived.fit.minClear, statsOff.minClear, 1e-12));
+  const statsPart = { ...app.derived.fit };
+  // 'clearance': heat-map colours but the same fit statistics
+  app.store.update(['view'], (s) => { s.view.colorMode = 'clearance'; });
+  assert.ok(near(app.derived.fit.minClear, statsPart.minClear, 1e-12));
   let coloured = 0;
   for (let i = 0; i < 30; i++) {
     if (!near(L.colors[3 * i], L.tint.r, 1e-9) || !near(L.colors[3 * i + 1], L.tint.g, 1e-9)) coloured++;
   }
   assert.ok(coloured > 0);
+  // 'mono': both sides use the neutral sculpt colour
+  app.store.update(['view'], (s) => { s.view.colorMode = 'mono'; });
+  assert.ok(near(rec.colors[0], mono.r, 1e-5) && near(rec.colors[1], mono.g, 1e-5));
+  assert.ok(near(L.colors[0], mono.r, 1e-5) && near(L.colors[1], mono.g, 1e-5));
 
-  // direct colorLigand with showColor=false rewrites the flat tint
-  app.store.update(['view'], (s) => { s.view.showColor = false; });
-  colorLigand(L, rec, 1, 0.2, 0, true);
-  colorLigand(L, rec, 1, 0.2, 0, false);
+  // direct colorLigand accepts only string modes; invalid/missing falls back to clearance
+  colorLigand(L, rec, 1, 0.2, 0, 'part');
   assert.ok(near(L.colors[0], L.tint.r, 1e-6));
+  colorLigand(L, rec, 1, 0.2, 0, 'mono');
+  assert.ok(near(L.colors[0], mono.r, 1e-5));
 
   // view-only changes reuse cached heavy results (stand plan and output metadata references)
+  app.store.update(['view'], (s) => { s.view.colorMode = 'clearance'; });
   app.store.update(['stand'], (s) => { s.project.stand.enabled = true; });
   const standRef = app.derived.stand;
   const outputsRef = app.derived.outputs;
   assert.ok(standRef);
-  app.store.update(['view'], (s) => { s.view.showBed = false; s.view.recOpacity = 0.5; });
+  app.store.update(['view'], (s) => { s.view.showBed = false; s.view.recOpacity = 0.5; s.view.colorMode = 'part'; });
   assert.equal(app.derived.stand, standRef);
   assert.equal(app.derived.outputs, outputsRef);
+  assert.ok(near(rec.colors[0], COLORS.rec.r, 1e-6));
   // fit changes refresh the cached plan and output dims
   app.store.update(['fit'], (s) => { s.project.fit.scale = 1.5; });
   assert.notEqual(app.derived.stand, standRef);
   assert.notEqual(app.derived.outputs, outputsRef);
-  assert.ok(near(app.derived.outputs.find((o) => o.id === 'receptor').dims[0], 75.867581 * 1.5, 0.01));
+  assert.ok(near(app.derived.outputs.find((o) => o.id === 'receptor').dims[0], 75.86758041381836 * 1.5, 0.01));
 });
 
 test('fit: multi-ligand statistics are tracked per ligand and the worst is summarised', async () => {

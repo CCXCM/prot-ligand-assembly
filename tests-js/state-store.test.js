@@ -10,11 +10,18 @@ test('state: constants and createInitialState defaults match the contract', () =
   assert.deepEqual(defaultLigandFit(), { scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] } });
 
   const s = createInitialState(0);
-  assert.deepEqual(s.project.fit, { scale: 1.0, target: 0.2, pocketOffset: 0, ligands: [] });
+  assert.deepEqual(s.project.fit, {
+    scale: 1.0, target: 0.2, pocketOffset: 0,
+    trim: { enabled: false, receptorShare: 0.5, fillet: 1.5 },
+    ligands: [],
+  });
   assert.deepEqual(s.project.split, { enabled: false, az: 0, el: 0, offset: 0, anchor: null });
   assert.deepEqual(s.project.connectors.magnet, { diameter: 5, thickness: 2, holeDepth: 2, holeGap: 0.15, holesEnabled: true });
   assert.deepEqual(s.project.connectors.magnets, []);
-  assert.deepEqual(s.project.connectors.dowel, { enabled: false, diameter: 6, depth: 3, gap: 0.15, baseDiameter: 44, baseThickness: 3 });
+  assert.deepEqual(s.project.connectors.dowel, {
+    enabled: false, az: 0, el: 90, axis: 'com', offU: 0, offV: 0,
+    diameter: 6, depth: 3, gap: 0.15, baseDiameter: 44, baseThickness: 3,
+  });
   assert.deepEqual(s.project.stand, {
     enabled: false, az: 0, el: 90, axis: 'com', offU: 0, offV: 0,
     platFrac: 0.5, lift: 15, baseH: 3, baseR: 34, stemD: 14,
@@ -22,14 +29,15 @@ test('state: constants and createInitialState defaults match the contract', () =
   });
   assert.deepEqual(s.project.manufacturing, { printer: 'a1mini', nozzle: 0.4, bed: [180, 180, 180], faceDown: true });
   assert.deepEqual(s.session, {
-    selectedLigand: 0, panel: 'fit', pickMode: null,
+    selectedLigand: 0, panel: 'import', pickMode: null,
     gizmoMode: 'translate', showGizmo: true,
     imports: [], nextImportId: 1, nextMagnetId: 1,
   });
   assert.deepEqual(s.view, {
     recOpacity: 0.38, ligOpacity: 1,
     showRec: true, showLig: [], showCav: false, showMag: true,
-    showColor: true, showBed: true, showAxes: true, wire: false,
+    colorMode: 'clearance', projection: 'perspective', autoRotate: false,
+    showBed: true, showAxes: true, wire: false,
     viewMode: 'assembly', explode: 0, showA: true, showB: true,
     highlightFragments: false,
   });

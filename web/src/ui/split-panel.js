@@ -189,14 +189,23 @@ export function createSplitPanel(app, scene) {
       setPanel(EMPTY_HTML, 'idle');
       return;
     }
+    const fit = state.project.fit;
+    const trim = fit.trim || { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+    const ligandFitKey = (fit.ligands || []).map((st) => [
+      st.scale, st.offset,
+      (st.pose && st.pose.t ? st.pose.t.join(',') : '0,0,0'),
+      (st.pose && st.pose.r ? st.pose.r.join(',') : '0,0,0'),
+    ].join('/')).join(';');
     const key = [sp.az, sp.el, sp.offset, sp.anchor ? sp.anchor.join(',') : '',
-      state.session.selectedLigand || 0, state.project.fit.scale, state.project.fit.pocketOffset].join('|');
+      state.session.selectedLigand || 0, fit.scale, fit.pocketOffset,
+      !!trim.enabled, trim.receptorShare, trim.fillet, ligandFitKey].join('|');
     const frags = derived.fragments;
     if (key !== fragKey) {
       fragKey = key;
       fragmentsError = '';
       cancelTimer();
-      if (frags && frags.A && frags.B) { renderFragments(frags); return; }
+      // Always go through ensureFragments on a key change so stale cached halves can never be
+      // rendered (e.g. after trim or ligand pose/scale/offset edits).
       setPanel(LOADING_HTML, 'idle');
       scheduleEnsure();
       return;

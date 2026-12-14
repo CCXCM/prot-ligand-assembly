@@ -20,6 +20,7 @@ test('project: buildProjectDocument writes the v2 schema and per-entity magnet d
   st.project.fit.scale = 1.2;
   st.project.fit.target = 0.25;
   st.project.fit.pocketOffset = 0.15;
+  st.project.fit.trim = { enabled: true, receptorShare: 0.35, fillet: 2.2 };
   st.project.fit.ligands[0] = { scale: 0.9, offset: 0.2, pose: { t: [1, -2, 0.5], r: [0, 10, -20] } };
   st.project.fit.ligands[1] = { scale: 0.8, offset: 0.1, pose: { t: [0, 1, 0], r: [30, 0, 0] } };
   st.session.selectedLigand = 1;
@@ -32,7 +33,7 @@ test('project: buildProjectDocument writes the v2 schema and per-entity magnet d
   st.view.showA = false;
   st.view.showB = true;
   st.project.connectors.magnet = { diameter: 6, thickness: 2.5, holeDepth: 3, holeGap: 0.2, holesEnabled: false };
-  st.project.connectors.dowel = { enabled: true, diameter: 8, depth: 4, gap: 0.2, baseDiameter: 50, baseThickness: 4 };
+  st.project.connectors.dowel = { enabled: true, az: 35, el: 70, axis: 'mid', offU: 12, offV: -8, diameter: 8, depth: 4, gap: 0.2, baseDiameter: 50, baseThickness: 4 };
   st.project.connectors.magnets = [];
   st.project.stand = {
     enabled: true, az: 15, el: 80, axis: 'mid', offU: 1, offV: -2,
@@ -65,6 +66,7 @@ test('project: buildProjectDocument writes the v2 schema and per-entity magnet d
   assert.equal(doc.fit.scale_mm_per_angstrom, 1.2);
   assert.equal(doc.fit.target_clearance_mm, 0.25);
   assert.equal(doc.fit.pocket_offset_mm, 0.15);
+  assert.deepEqual(doc.fit.trim, { enabled: true, receptor_share: 0.35, fillet_mm: 2.2 });
   assert.equal(doc.fit.selected, 1);
   assert.deepEqual(doc.fit.ligands, [
     { name: 'X77', scale: 0.9, offset_mm: 0.2, pose: { translate_mm: [1, -2, 0.5], rotate_deg: [0, 10, -20] } },
@@ -81,7 +83,8 @@ test('project: buildProjectDocument writes the v2 schema and per-entity magnet d
     diameter_mm: 5, thickness_mm: 2, hole_depth_mm: 3, hole_gap_mm: 0.2, holes_enabled: false,
   });
   assert.deepEqual(doc.connectors.dowel, {
-    enabled: true, diameter_mm: 8, depth_mm: 4, gap_mm: 0.2, base_diameter_mm: 50, base_thickness_mm: 4,
+    enabled: true, az_deg: 35, el_deg: 70, axis: 'mid', offset_u_mm: 12, offset_v_mm: -8,
+    diameter_mm: 8, depth_mm: 4, gap_mm: 0.2, base_diameter_mm: 50, base_thickness_mm: 4,
   });
   assert.deepEqual(doc.stand, {
     enabled: true, az_deg: 15, el_deg: 80, axis: 'mid', offset_u_mm: 1, offset_v_mm: -2,
@@ -120,6 +123,7 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   st.project.fit.scale = 1.2;
   st.project.fit.target = 0.25;
   st.project.fit.pocketOffset = 0.15;
+  st.project.fit.trim = { enabled: true, receptorShare: 0.35, fillet: 2.2 };
   st.project.fit.ligands[0] = { scale: 0.9, offset: 0.2, pose: { t: [1, -2, 0.5], r: [0, 10, -20] } };
   st.project.fit.ligands[1] = { scale: 0.8, offset: 0.1, pose: { t: [0, 1, 0], r: [30, 0, 0] } };
   st.session.selectedLigand = 1;
@@ -132,7 +136,7 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   st.view.showA = false;
   st.view.showB = true;
   st.project.connectors.magnet = { diameter: 6, thickness: 2.5, holeDepth: 3, holeGap: 0.2, holesEnabled: false };
-  st.project.connectors.dowel = { enabled: true, diameter: 8, depth: 4, gap: 0.2, baseDiameter: 50, baseThickness: 4 };
+  st.project.connectors.dowel = { enabled: true, az: 35, el: 70, axis: 'mid', offU: 12, offV: -8, diameter: 8, depth: 4, gap: 0.2, baseDiameter: 50, baseThickness: 4 };
   st.project.connectors.magnets = [];
   st.project.stand = {
     enabled: true, az: 15, el: 80, axis: 'mid', offU: 1, offV: -2,
@@ -159,14 +163,16 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   prev.session.pickMode = 'plane';
   prev.session.gizmoMode = 'rotate';
   prev.session.showGizmo = false;
-  prev.session.imports = [{ id: 7, name: 'part.stl' }];
+  prev.session.imports = [{ id: 7, name: 'part.stl', color: '#123456', opacity: 0.5, wireframe: true }];
   prev.session.nextImportId = 8;
   prev.view.recOpacity = 0.5;
   prev.view.ligOpacity = 0.8;
   prev.view.showRec = false;
   prev.view.showCav = true;
   prev.view.showMag = false;
-  prev.view.showColor = false;
+  prev.view.colorMode = 'mono';
+  prev.view.projection = 'orthographic';
+  prev.view.autoRotate = true;
   prev.view.showBed = false;
   prev.view.showAxes = false;
   prev.view.wire = true;
@@ -181,6 +187,7 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   assert.equal(next.project.fit.scale, 1.2);
   assert.equal(next.project.fit.target, 0.25);
   assert.equal(next.project.fit.pocketOffset, 0.15);
+  assert.deepEqual(next.project.fit.trim, { enabled: true, receptorShare: 0.35, fillet: 2.2 });
   assert.deepEqual(next.project.fit.ligands, st.project.fit.ligands);
   assert.equal(next.session.selectedLigand, 1);
   assert.equal(next.project.split.enabled, true);
@@ -195,7 +202,8 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
     diameter: 5, thickness: 2, holeDepth: 3, holeGap: 0.2, holesEnabled: false,
   });
   assert.deepEqual(next.project.connectors.dowel, {
-    enabled: true, diameter: 8, depth: 4, gap: 0.2, baseDiameter: 50, baseThickness: 4,
+    enabled: true, az: 35, el: 70, axis: 'mid', offU: 12, offV: -8,
+    diameter: 8, depth: 4, gap: 0.2, baseDiameter: 50, baseThickness: 4,
   });
   assert.deepEqual(next.project.stand, st.project.stand);
   assert.deepEqual(next.project.manufacturing, { printer: 'ender3', nozzle: 0.6, bed: [220, 220, 250], faceDown: false });
@@ -233,14 +241,16 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   assert.equal(next.session.pickMode, 'plane');
   assert.equal(next.session.gizmoMode, 'rotate');
   assert.equal(next.session.showGizmo, false);
-  assert.deepEqual(next.session.imports, [{ id: 7, name: 'part.stl' }]);
+  assert.deepEqual(next.session.imports, [{ id: 7, name: 'part.stl', color: '#123456', opacity: 0.5, wireframe: true }]);
   assert.equal(next.session.nextImportId, 8);
   assert.equal(next.view.recOpacity, 0.5);
   assert.equal(next.view.ligOpacity, 0.8);
   assert.equal(next.view.showRec, false);
   assert.equal(next.view.showCav, true);
   assert.equal(next.view.showMag, false);
-  assert.equal(next.view.showColor, false);
+  assert.equal(next.view.colorMode, 'mono');
+  assert.equal(next.view.projection, 'orthographic');
+  assert.equal(next.view.autoRotate, true);
   assert.equal(next.view.showBed, false);
   assert.equal(next.view.showAxes, false);
   assert.equal(next.view.wire, true);
@@ -252,7 +262,14 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   app.actions.applyProjectDocument(doc);
   assert.ok(near(app.derived.split.d, splitD(st.project.split, center, 1.2), 0.01));
   assert.equal(app.derived.magnets.length, 4);
-  assert.ok(near(app.derived.outputs.find((o) => o.id === 'receptor').dims[0], 75.86758041381836 * 1.2, 0.05));
+  const recOut = app.derived.outputs.find((o) => o.id === 'receptor');
+  const recExp = app.exportData('receptor');
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < recExp.triangles.length; i += 3) for (let a = 0; a < 3; a++) {
+    const v = recExp.triangles[i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v;
+  }
+  for (let a = 0; a < 3; a++) assert.ok(near(recOut.dims[a], hi[a] - lo[a], 1e-6));
+  assert.ok(recOut.volume > 0);
 });
 
 test('project: frozen split anchor round-trips as absolute d_mm and keeps magnet world positions', async () => {
@@ -303,6 +320,12 @@ test('project: apply matches ligand entries by name then by index, clamps fields
   doc.connectors.magnet.diameter_mm = 99;
   doc.connectors.magnet.hole_depth_mm = 0;
   doc.connectors.dowel.diameter_mm = 99;
+  doc.connectors.dowel.az_deg = 999;
+  doc.connectors.dowel.el_deg = -999;
+  doc.connectors.dowel.offset_u_mm = 99;
+  doc.connectors.dowel.offset_v_mm = -99;
+  doc.connectors.dowel.axis = 'weird';
+  doc.fit.trim = { enabled: true, receptor_share: 5, fillet_mm: 99 };
   doc.stand.az_deg = 999;
   doc.stand.axis = 'weird';
   doc.stand.platform_frac = 5;
@@ -322,10 +345,16 @@ test('project: apply matches ligand entries by name then by index, clamps fields
   assert.equal(next.project.fit.scale, 2.5);
   assert.equal(next.project.fit.target, 0.05);
   assert.equal(next.project.fit.pocketOffset, 2);
+  assert.deepEqual(next.project.fit.trim, { enabled: true, receptorShare: 1, fillet: 5 });
   assert.equal(next.view.explode, 40);
   assert.equal(next.project.connectors.magnet.diameter, 12);
   assert.equal(next.project.connectors.magnet.holeDepth, 0.5);
   assert.equal(next.project.connectors.dowel.diameter, 12);
+  assert.equal(next.project.connectors.dowel.az, 360);
+  assert.equal(next.project.connectors.dowel.el, -90);
+  assert.equal(next.project.connectors.dowel.offU, 60);
+  assert.equal(next.project.connectors.dowel.offV, -60);
+  assert.equal(next.project.connectors.dowel.axis, 'com');
   assert.equal(next.project.stand.az, 360);
   assert.equal(next.project.stand.axis, 'com');
   assert.equal(next.project.stand.platFrac, 1);
@@ -512,6 +541,7 @@ test('project: migrateConfigV1 maps post/dowel, stand, holes, printer and magnet
   assert.equal(mig.fit.scale_mm_per_angstrom, 1);
   assert.equal(mig.fit.target_clearance_mm, 0.2);
   assert.equal(mig.fit.pocket_offset_mm, 0.4);
+  assert.deepEqual(mig.fit.trim, { enabled: false, receptor_share: 0.5, fillet_mm: 1.5 });
   assert.equal(mig.fit.selected, 0);
   assert.deepEqual(mig.fit.ligands, [
     { name: 'X77', scale: 0.9, offset_mm: 0.3, pose: { translate_mm: [1, 0, 0], rotate_deg: [0, 0, 30] } },
@@ -522,7 +552,8 @@ test('project: migrateConfigV1 maps post/dowel, stand, holes, printer and magnet
     diameter_mm: 6, thickness_mm: 3, hole_depth_mm: 3, hole_gap_mm: 0.2, holes_enabled: false,
   });
   assert.deepEqual(mig.connectors.dowel, {
-    enabled: true, diameter_mm: 8, depth_mm: 4, gap_mm: 0.2, base_diameter_mm: 50, base_thickness_mm: 4,
+    enabled: true, az_deg: 0, el_deg: 90, axis: 'com', offset_u_mm: 0, offset_v_mm: 0,
+    diameter_mm: 8, depth_mm: 4, gap_mm: 0.2, base_diameter_mm: 50, base_thickness_mm: 4,
   });
   assert.equal(mig.stand.enabled, false); // post mode is not the display stand
   assert.deepEqual(mig.stand, {
@@ -550,6 +581,7 @@ test('project: migrateConfigV1 maps post/dowel, stand, holes, printer and magnet
   const app = await loadApp('multi');
   const next = app.actions.applyProjectDocument(v1);
   assert.equal(next.project.fit.pocketOffset, 0.4);
+  assert.deepEqual(next.project.fit.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
   assert.equal(next.project.fit.ligands[0].scale, 0.9);
   assert.equal(next.project.fit.ligands[0].offset, 0.3);
   assert.deepEqual(next.project.fit.ligands[0].pose.t, [1, 0, 0]);
@@ -563,6 +595,11 @@ test('project: migrateConfigV1 maps post/dowel, stand, holes, printer and magnet
   assert.equal(next.project.connectors.magnet.holeGap, 0.2);
   assert.equal(next.project.connectors.magnet.holesEnabled, false);
   assert.equal(next.project.connectors.dowel.enabled, true);
+  assert.equal(next.project.connectors.dowel.az, 0);
+  assert.equal(next.project.connectors.dowel.el, 90);
+  assert.equal(next.project.connectors.dowel.axis, 'com');
+  assert.equal(next.project.connectors.dowel.offU, 0);
+  assert.equal(next.project.connectors.dowel.offV, 0);
   assert.equal(next.project.connectors.dowel.diameter, 8);
   assert.equal(next.project.connectors.dowel.baseDiameter, 50);
   assert.equal(next.project.stand.enabled, false);

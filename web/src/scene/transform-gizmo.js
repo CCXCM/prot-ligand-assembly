@@ -86,9 +86,15 @@ export function createTransformGizmo(ctx) {
 
   function updateScale(camera, canvas) {
     if (!state.visible || !camera) return;
-    const dist = camera.position.distanceTo(state.pivot);
-    if (!(dist > 1e-6)) return;
-    const s = Math.max(1e-4, dist * Math.tan(DEG * camera.fov / 2) * 0.22);
+    let visibleHeight;
+    if (camera.isOrthographicCamera) {
+      visibleHeight = (camera.top - camera.bottom) / (camera.zoom || 1);
+    } else {
+      const dist = camera.position.distanceTo(state.pivot);
+      if (!(dist > 1e-6)) return;
+      visibleHeight = 2 * dist * Math.tan(DEG * camera.fov / 2);
+    }
+    const s = Math.max(1e-4, visibleHeight * 0.11);
     if (Math.abs(s - state.scale) > 1e-7) {
       state.scale = s;
       root.scale.setScalar(s);

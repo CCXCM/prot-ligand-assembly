@@ -133,6 +133,7 @@ export function migrateConfigV1(cfg, model) {
       scale_mm_per_angstrom: val(cfg.scale_mm_per_angstrom, 1),
       target_clearance_mm: val(cfg.target_clearance_mm, 0.2),
       pocket_offset_mm: val(f.pocket_offset_mm, 0),
+      trim: { enabled: false, receptor_share: 0.5, fillet_mm: 1.5 },
       selected,
       ligands: migratedLigs,
     },
@@ -148,6 +149,7 @@ export function migrateConfigV1(cfg, model) {
       magnets,
       dowel: {
         enabled: typePost ? sd.enabled === true : false,
+        az_deg: 0, el_deg: 90, axis: 'com', offset_u_mm: 0, offset_v_mm: 0,
         diameter_mm: val(po.dia_mm, 6), depth_mm: val(po.depth_mm, 3), gap_mm: val(po.gap_mm, 0.15),
         base_diameter_mm: val(po.base_dia_mm, 44), base_thickness_mm: val(po.base_thk_mm, 3),
       },
@@ -213,6 +215,11 @@ export function buildProjectDocument(state, runtime) {
       scale_mm_per_angstrom: fit.scale,
       target_clearance_mm: fit.target,
       pocket_offset_mm: fit.pocketOffset,
+      trim: {
+        enabled: !!(fit.trim && fit.trim.enabled),
+        receptor_share: fit.trim && isNum(fit.trim.receptorShare) ? fit.trim.receptorShare : 0.5,
+        fillet_mm: fit.trim && isNum(fit.trim.fillet) ? fit.trim.fillet : 1.5,
+      },
       selected,
       ligands: fit.ligands.map((st, k) => ({
         name: model.ligands[k] && model.ligands[k].name != null ? String(model.ligands[k].name) : '',
@@ -235,7 +242,11 @@ export function buildProjectDocument(state, runtime) {
       },
       magnets,
       dowel: {
-        enabled: !!dowel.enabled, diameter_mm: dowel.diameter, depth_mm: dowel.depth, gap_mm: dowel.gap,
+        enabled: !!dowel.enabled,
+        az_deg: isNum(dowel.az) ? dowel.az : 0, el_deg: isNum(dowel.el) ? dowel.el : 90,
+        axis: dowel.axis || 'com',
+        offset_u_mm: isNum(dowel.offU) ? dowel.offU : 0, offset_v_mm: isNum(dowel.offV) ? dowel.offV : 0,
+        diameter_mm: dowel.diameter, depth_mm: dowel.depth, gap_mm: dowel.gap,
         base_diameter_mm: dowel.baseDiameter, base_thickness_mm: dowel.baseThickness,
       },
     },
@@ -279,7 +290,7 @@ function cloneViewAndSession(prev, next, nLig) {
     next.session.nextImportId = prev.session.nextImportId || 1;
   }
   if (prev.view) {
-    for (const key of ['recOpacity', 'ligOpacity', 'showRec', 'showCav', 'showMag', 'showColor', 'showBed', 'showAxes', 'wire', 'viewMode', 'highlightFragments']) {
+    for (const key of ['recOpacity', 'ligOpacity', 'showRec', 'showCav', 'showMag', 'colorMode', 'projection', 'autoRotate', 'showBed', 'showAxes', 'wire', 'viewMode', 'highlightFragments']) {
       if (prev.view[key] !== undefined) next.view[key] = prev.view[key];
     }
     if (Array.isArray(prev.view.showLig) && prev.view.showLig.length === nLig) next.view.showLig = prev.view.showLig.slice();
@@ -381,6 +392,12 @@ export function applyProjectDocument(state, runtime, data) {
   fitState.scale = clamp(val(fitDoc.scale_mm_per_angstrom, fitState.scale), 0.3, 2.5);
   fitState.target = clamp(val(fitDoc.target_clearance_mm, fitState.target), 0.05, 0.6);
   fitState.pocketOffset = clamp(val(fitDoc.pocket_offset_mm, 0), 0, 2);
+  const trimDoc = fitDoc.trim && typeof fitDoc.trim === 'object' ? fitDoc.trim : {};
+  fitState.trim = {
+    enabled: !!trimDoc.enabled,
+    receptorShare: clamp(val(trimDoc.receptor_share, fitState.trim.receptorShare), 0, 1),
+    fillet: clamp(val(trimDoc.fillet_mm, fitState.trim.fillet), 0, 5),
+  };
   const list = Array.isArray(fitDoc.ligands) ? fitDoc.ligands : [];
   const usedEntries = new Set();
   for (let k = 0; k < nLig; k++) {
@@ -431,6 +448,11 @@ export function applyProjectDocument(state, runtime, data) {
   const dwDoc = connDoc.dowel && typeof connDoc.dowel === 'object' ? connDoc.dowel : {};
   const dw = next.project.connectors.dowel;
   dw.enabled = !!dwDoc.enabled;
+  dw.az = clamp(val(dwDoc.az_deg, dw.az), 0, 360);
+  dw.el = clamp(val(dwDoc.el_deg, dw.el), -90, 90);
+  if (['com', 'mid', 'low'].includes(dwDoc.axis)) dw.axis = dwDoc.axis;
+  dw.offU = clamp(val(dwDoc.offset_u_mm, dw.offU), -60, 60);
+  dw.offV = clamp(val(dwDoc.offset_v_mm, dw.offV), -60, 60);
   dw.diameter = clamp(val(dwDoc.diameter_mm, dw.diameter), 2, 12);
   dw.depth = clamp(val(dwDoc.depth_mm, dw.depth), 1, 8);
   dw.gap = clamp(val(dwDoc.gap_mm, dw.gap), 0, 0.5);
