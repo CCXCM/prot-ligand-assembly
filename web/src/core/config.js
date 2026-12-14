@@ -24,6 +24,14 @@ export function buildConfig() {
       pose: { translate_mm: S.ligands[k].pose.t.slice(), rotate_deg: S.ligands[k].pose.r.slice() },
     })),
     selected: S.sel,
+    stand: {
+      enabled: S.stand.on, type: S.stand.type, az_deg: S.stand.az, el_deg: S.stand.el, axis: S.stand.axis,
+      post: { dia_mm: S.stand.post.dia, depth_mm: S.stand.post.depth, gap_mm: S.stand.post.gap, base_dia_mm: S.stand.post.baseDia, base_thk_mm: S.stand.post.baseThk },
+      offset_x_mm: S.stand.offU, offset_y_mm: S.stand.offV, platform_frac: S.stand.platFrac, smooth_mm: S.stand.smooth, lift_mm: S.stand.lift,
+      base_height_mm: S.stand.baseH, base_radius_mm: S.stand.baseR, stem_diameter_mm: S.stand.stemD,
+      support_radius_mm: S.stand.supportR, support_thickness_mm: S.stand.supportT,
+      clearance_mm: S.stand.clearance,
+    },
     holes: { depth_mm: S.holeDepth, gap_mm: S.holeGap, enabled: S.holes, face_down: S.faceDown },
     split: { enabled: S.split.on, normal: n.toArray().map((v) => +v.toFixed(5)), d_mm: +(splitD() * S.scale).toFixed(3), explode_mm: S.split.explode },
     ligand_centroid_angstrom: LIG.c.toArray(),
@@ -58,6 +66,29 @@ export function applyConfigData(cfg) {
     st.pose.r = [0, 1, 2].map((i) => clamp(val(Array.isArray(ps.rotate_deg) ? ps.rotate_deg[i] : 0, 0), -180, 180));
   });
   S.pocketOffset = clamp(val(f.pocket_offset_mm, 0), 0, 2);
+  const sd = cfg.stand || {};
+  if (typeof sd.enabled === 'boolean') S.stand.on = sd.enabled;
+  S.stand.az = clamp(val(sd.az_deg, S.stand.az), 0, 360);
+  S.stand.el = clamp(val(sd.el_deg, S.stand.el), -90, 90);
+  if (['com', 'mid', 'low'].includes(sd.axis)) S.stand.axis = sd.axis;
+  if (sd.type === 'shape' || sd.type === 'post') S.stand.type = sd.type;
+  const po = sd.post || {};
+  S.stand.post.dia = clamp(val(po.dia_mm, S.stand.post.dia), 2, 12);
+  S.stand.post.depth = clamp(val(po.depth_mm, S.stand.post.depth), 1, 8);
+  S.stand.post.gap = clamp(val(po.gap_mm, S.stand.post.gap), 0, 0.5);
+  S.stand.post.baseDia = clamp(val(po.base_dia_mm, S.stand.post.baseDia), 20, 120);
+  S.stand.post.baseThk = clamp(val(po.base_thk_mm, S.stand.post.baseThk), 1, 8);
+  S.stand.offU = clamp(val(sd.offset_x_mm, S.stand.offU), -60, 60);
+  S.stand.offV = clamp(val(sd.offset_y_mm, S.stand.offV), -60, 60);
+  S.stand.platFrac = clamp(val(sd.platform_frac, S.stand.platFrac), 0, 1);
+  S.stand.smooth = clamp(val(sd.smooth_mm, S.stand.smooth), 0, 8);
+  S.stand.lift = clamp(val(sd.lift_mm, S.stand.lift), 5, 60);
+  S.stand.baseH = clamp(val(sd.base_height_mm, S.stand.baseH), 1, 12);
+  S.stand.baseR = clamp(val(sd.base_radius_mm, S.stand.baseR), 8, 120);
+  S.stand.stemD = clamp(val(sd.stem_diameter_mm, S.stand.stemD), 2, 40);
+  S.stand.supportR = clamp(val(sd.support_radius_mm, S.stand.supportR), 5, 100);
+  S.stand.supportT = clamp(val(sd.support_thickness_mm, S.stand.supportT), 1, 10);
+  S.stand.clearance = clamp(val(sd.clearance_mm, S.stand.clearance), 0, 1);
   S.sel = clamp(Math.round(val(cfg.selected, 0)), 0, LIGS.length - 1);
   setSelected(S.sel);
   for (let k = 0; k < LIGS.length; k++) updatePose(k);

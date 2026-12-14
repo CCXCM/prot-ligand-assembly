@@ -1,8 +1,8 @@
 // All DOM event wiring: panels, tabs, views, imports, exports, config files and model bundles.
 import { $, $$, flash } from './dom.js';
 import { S, PRINTERS } from '../core/state.js';
-import { AX, DEG, V3, num } from '../core/util.js';
-import { META, REC, LIG, camera, scene } from '../core/ctx.js';
+import { AX, DEG, V3, num, clamp } from '../core/util.js';
+import { META, REC, LIG, camera, controls, scene, requestRender } from '../core/ctx.js';
 import { setSplitNormal, splitN } from '../core/split.js';
 import { solveFit } from '../core/fit.js';
 import { applyImport, markImportsDirty } from './imports.js';
@@ -11,12 +11,29 @@ import { paintMagnet } from '../scene/magnets.js';
 import { applyPrinter } from './panels.js';
 import { refresh, selectLigand } from './refresh.js';
 import { pickAt, setPick } from './picking.js';
-import { exportHalf, exportLigand, exportLigands, exportReceptor } from './export.js';
+import { exportHalf, exportLigand, exportLigands, exportReceptor, exportStand } from './export.js';
+import { standPlan, standUp } from '../core/stand.js';
 import { exportConfig, loadConfigFile } from './config.js';
 import { screenshot } from './screenshot.js';
 import { viewDir, resetView } from '../scene/renderer.js';
 import { loadImport } from '../scene/imports.js';
 import { loadBundle } from './loader.js';
+// Show the chosen bottom face as the view's up, so the stand looks upright and the complex appears in the
+// display orientation it would have on the stand. The standard views reset the camera up to +Z.
+function standView() {
+  if (!S.stand.on) { flash('先启用展示支架'); return; }
+  const W = V3(...standUp()).normalize();
+  const H = V3(-0.55, -0.75, 0).projectOnPlane(W);
+  if (H.lengthSq() < 1e-6) H.set(1, 0, 0).projectOnPlane(W);
+  H.normalize();
+  const dist = Math.max(40, camera.position.distanceTo(controls.target));
+  camera.up.copy(W);
+  camera.position.copy(controls.target).addScaledVector(H, dist);
+  camera.lookAt(controls.target);
+  controls.update();
+  requestRender();
+}
+
 export function initUI() {
   const on = (id, ev, fn) => $('#' + id).addEventListener(ev, fn);
   const rng = (id, fn) => on(id, 'input', (e) => { fn(parseFloat(e.target.value)); refresh(); });
@@ -39,6 +56,28 @@ export function initUI() {
   rng('r-hg', (v) => { S.holeGap = v; });
   chk('c-holes', (v) => { S.holes = v; });
   chk('c-facedown', (v) => { S.faceDown = v; });
+  chk('c-stand', (v) => { S.stand.on = v; });
+  on('s-s-type', 'change', (e) => { S.stand.type = e.target.value; refresh(); });
+  rng('r-pdia', (v) => { S.stand.post.dia = v; });
+  rng('r-pdep', (v) => { S.stand.post.depth = v; });
+  rng('r-pgap', (v) => { S.stand.post.gap = v; });
+  rng('r-bdia', (v) => { S.stand.post.baseDia = v; });
+  rng('r-bthk', (v) => { S.stand.post.baseThk = v; });
+  rng('r-s-az', (v) => { S.stand.az = v; });
+  rng('r-s-el', (v) => { S.stand.el = v; });
+  rng('r-s-lift', (v) => { S.stand.lift = v; });
+  rng('r-s-baseh', (v) => { S.stand.baseH = v; });
+  rng('r-s-baser', (v) => { S.stand.baseR = v; });
+  rng('r-s-stemd', (v) => { S.stand.stemD = v; });
+  rng('r-s-sr', (v) => { S.stand.supportR = v; });
+  rng('r-s-st', (v) => { S.stand.supportT = v; });
+  rng('r-s-clr', (v) => { S.stand.clearance = v; });
+  rng('r-s-smooth', (v) => { S.stand.smooth = v; });
+  rng('r-s-plat', (v) => { const p = standPlan(); if (p && p.platMax > p.platMin) S.stand.platFrac = clamp((v - p.platMin) / (p.platMax - p.platMin), 0, 1); });
+  rng('r-s-ou', (v) => { S.stand.offU = v; });
+  rng('r-s-ov', (v) => { S.stand.offV = v; });
+  on('s-s-axis', 'change', (e) => { S.stand.axis = e.target.value; refresh(); });
+  on('b-stand-view', 'click', standView);
   chk('c-rec', (v) => { S.showRec = v; });
   chk('c-cav', (v) => { S.showCav = v; });
   chk('c-mag', (v) => { S.showMag = v; });
@@ -136,6 +175,7 @@ export function initUI() {
   on('b-stl-a', 'click', () => exportHalf('A'));
   on('b-stl-b', 'click', () => exportHalf('B'));
   on('b-stl-rec', 'click', exportReceptor);
+  on('b-stand', 'click', exportStand);
   $('#lig-export').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;

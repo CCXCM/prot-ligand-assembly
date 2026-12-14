@@ -75,6 +75,59 @@ function readSTL(file) {
   for (let i = 0; i < n; i++) { const o = 84 + i * 50 + 12; for (let k = 0; k < 9; k++) tris[i * 9 + k] = raw.readFloatLE(o + k * 4); }
   return tris;
 }
+// Pairs of non-adjacent triangles that intersect: a normal-offset shell folds over itself in tight
+// concavities and slicers report those faces as reversed. A height-field underside cannot produce them.
+function selfHits(t) {
+  const nT = t.length / 9;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
+  const V = [], K = [];
+  for (let i = 0; i < nT; i++) {
+    const o = 9 * i;
+    V.push([[t[o], t[o + 1], t[o + 2]], [t[o + 3], t[o + 4], t[o + 5]], [t[o + 6], t[o + 7], t[o + 8]]]);
+    K.push([key(o), key(o + 3), key(o + 6)]);
+  }
+  const segTri = (P, Q, A, B, C) => {
+    const d = sub(Q, P), e1 = sub(B, A), e2 = sub(C, A), h = cross(d, e2), det = dot(e1, h);
+    if (Math.abs(det) < 1e-12) return false;
+    const f = 1 / det, s = sub(P, A), u = f * dot(s, h);
+    if (u < -1e-9 || u > 1 + 1e-9) return false;
+    const q = cross(s, e1), v = f * dot(d, q);
+    if (v < -1e-9 || u + v > 1 + 1e-9) return false;
+    const tt = f * dot(e2, q);
+    return tt > 1e-9 && tt < 1 - 1e-9;
+  };
+  const touch = (A, B) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if (A[i] === B[j]) return true; return false; };
+  const hit = (A, B) => {
+    for (let i = 0; i < 3; i++) { const k = (i + 1) % 3; if (segTri(A[i], A[k], B[0], B[1], B[2])) return true; }
+    for (let i = 0; i < 3; i++) { const k = (i + 1) % 3; if (segTri(B[i], B[k], A[0], A[1], A[2])) return true; }
+    return false;
+  };
+  const CELL = 2, hash = new Map();
+  V.forEach((P, i) => {
+    const lo = [0, 1, 2].map((k) => Math.floor(Math.min(...P.map((p) => p[k])) / CELL));
+    const hi = [0, 1, 2].map((k) => Math.floor(Math.max(...P.map((p) => p[k])) / CELL));
+    for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) {
+      const k = x + ',' + y + ',' + z, l = hash.get(k);
+      if (l) l.push(i); else hash.set(k, [i]);
+    }
+  });
+  const seen = new Set();
+  let hits = 0;
+  for (const list of hash.values()) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const A = list[i], B = list[j];
+    if (A > B) continue;
+    const pk = A + ':' + B;
+    if (seen.has(pk)) continue;
+    seen.add(pk);
+    if (touch(K[A], K[B])) continue;
+    if (hit(V[A], V[B])) hits++;
+  }
+  return hits;
+}
+
 function analyse(t) {
   const nT = t.length / 9, key = (i) => Math.round(t[i] * 1e4) + ',' + Math.round(t[i + 1] * 1e4) + ',' + Math.round(t[i + 2] * 1e4);
   const edges = new Map();
@@ -243,6 +296,92 @@ try {
   const s6 = await snap();
   const ui2 = await page.evaluate(() => ({ hd: document.getElementById('r-hd').value, holes: document.getElementById('c-holes').checked }));
   check('importing the config restores pose, fit and pockets', s6.pose[0] === 0 && s6.holes && near(s6.pocket, s4.pocket, 1e-9) && s6.magnets === 2 && ui2.hd === '2' && ui2.holes, JSON.stringify(s6.pose) + ' pocket ' + s6.pocket.toFixed(4));
+
+  // ---- shape-matched display stand (a separate printed part) -----------------------------
+  await page.evaluate(() => { const S = window.__asm.S; S.stand.on = true; window.__asm.refresh(); });
+  const st = await page.evaluate(() => {
+    const p = window.__asm.standPlan();
+    return p ? { lift: p.effLift, stem: p.stemLen, top: p.topMax, size: p.size, vol: p.volume, axis: p.axis, platform: p.platform, pit: p.pit, low: p.lowInside } : null;
+  });
+  check('stand: the film plan is built', !!st && st.lift > 0 && st.stem >= 1 && st.top >= st.lift - 0.01 && st.size > 0 && st.vol > 0, JSON.stringify(st));
+  await click('b-stand');
+  f = await waitFiles(/^stand_fit_.*\.stl$/, 1);
+  const standTris = readSTL(path.join(dl, f[0]));
+  const standA = analyse(standTris);
+  check('stand: closed solid with the bed at z=0', standA.open === 0 && near(standA.z0, 0, 1e-3) && standA.vol > 0, 'open ' + standA.open + ' z0 ' + standA.z0.toFixed(4));
+  check('stand: exported volume matches the plan', near(standA.vol, st.vol, 0.01 * st.vol), standA.vol.toFixed(0) + ' vs ' + st.vol.toFixed(0) + ' mm3');
+  check('stand: the flat bed faces down', standA.inward < 1, standA.inward.toFixed(3));
+  const st2 = await page.evaluate(() => {
+    const p = window.__asm.standPlan();
+    return { rings: p.rings, segs: p.segs, cell: p.cell, slopeCap: p.slopeCap, bottom: p.bottom, baseH: p.baseH, stem: p.stemLen, tri: p.tris.length / 9 };
+  });
+  check('stand: contact surface uses the fine raster', st2.rings >= 60 && st2.segs >= 160 && st2.cell <= 0.5 + 1e-9 && st2.tri > 25000, JSON.stringify({ rings: st2.rings, segs: st2.segs, cell: st2.cell, tri: st2.tri }));
+  check('stand: the underside clears the base and the stem', st2.bottom >= st2.baseH + 1 - 1e-6 && st2.stem >= 1 - 1e-6, 'bottom ' + st2.bottom.toFixed(2) + ' base ' + st2.baseH + ' stem ' + st2.stem.toFixed(2));
+  const hits = selfHits(standTris);
+  check('stand: no self-intersecting faces (no reversed faces in the slicer)', hits === 0, hits + ' intersecting pairs');
+  fs.rmSync(path.join(dl, 'asm-config.json'), { force: true });
+  await click('b-config');
+  f = await waitFiles(/^asm-config\.json$/, 1);
+  const cfgStand = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
+  check('stand: settings round-trip through the config', cfgStand.stand && cfgStand.stand.enabled === true && cfgStand.stand.support_radius_mm === 30 && cfgStand.stand.stem_diameter_mm === 14 && cfgStand.stand.axis === 'com' && cfgStand.stand.platform_frac === 0.5, JSON.stringify(cfgStand.stand));
+
+  // ---- detachable post + base stand (the friend's hole support) ---------------------------
+  await page.evaluate(() => { const a = window.__asm, S = a.S; S.split.on = true; S.stand.on = true; S.stand.type = 'post'; a.refresh(); });
+  const post = await page.evaluate(() => {
+    const a = window.__asm, i = a.postInfo(), p = a.postPlan();
+    return p && i ? { auto: i.auto, baseR: i.baseR, spread: i.spread, rim: i.rim, top: i.top, bottom: i.bottom, lenA: i.lenA, lenB: i.lenB, dims: i.dims, vol: i.volume } : null;
+  });
+  check('post: the plan is built', !!post && post.auto && post.baseR > 0 && post.rim > 0 && post.lenA > 0 && post.lenB > 0 && post.dims[0] > 0 && post.vol > 0, JSON.stringify(post));
+  await page.evaluate(() => { const a = window.__asm, S = a.S; S.stand.type = 'shape'; a.refresh(); });
+  await click('b-stl-a');
+  f = await waitFiles(/^receptor_.*_halfA_holes.*\.stl$/, 1);
+  const halfPlain = analyse(readSTL(path.join(dl, f[0])));
+  await page.evaluate(() => { const a = window.__asm, S = a.S; S.stand.type = 'post'; a.refresh(); });
+  await click('b-stl-a');
+  f = await waitFiles(/^receptor_.*_halfA_holes_post.*\.stl$/, 1);
+  const halfPost = analyse(readSTL(path.join(dl, f[0])));
+  check('post: the drilled half stays closed with the bore removed', halfPost.open === 0 && halfPost.vol > 0 && Math.abs(halfPost.vol - halfPlain.vol) < 0.06 * halfPlain.vol, halfPost.open + ' open, half ' + halfPost.vol.toFixed(0) + ' vs ' + halfPlain.vol.toFixed(0) + ' mm3');
+  await click('b-stand');
+  f = await waitFiles(/^post_base_.*\.stl$/, 1);
+  const baseA = analyse(readSTL(path.join(dl, f[0])));
+  check('post: the base is a closed solid on the bed', baseA.open === 0 && near(baseA.z0, 0, 1e-3) && baseA.vol > 0, 'open ' + baseA.open + ' z0 ' + baseA.z0.toFixed(4));
+  check('post: base volume matches the plan', near(baseA.vol, post.vol * 1000, 0.02 * post.vol * 1000), baseA.vol.toFixed(0) + ' vs ' + (post.vol * 1000).toFixed(0) + ' mm3');
+  await click('b-config');
+  f = await waitFiles(/^asm-config\.json$/, 1);
+  const cfgPost = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
+  check('post: settings round-trip through the config', cfgPost.stand && cfgPost.stand.type === 'post' && cfgPost.stand.post && cfgPost.stand.post.dia_mm === 6 && cfgPost.stand.post.depth_mm === 3 && cfgPost.stand.post.base_dia_mm === 44, JSON.stringify(cfgPost.stand));
+
+  // ---- resizable / collapsible side panels -----------------------------------------------
+  const lay = () => page.evaluate(() => {
+    const L = document.querySelector('.panel.left'), R = document.querySelector('.panel.right'), st = document.getElementById('stage');
+    return { left: L.offsetWidth, right: R.offsetWidth, stage: st.clientWidth,
+             lHidden: getComputedStyle(L).visibility === 'hidden', rHidden: getComputedStyle(R).visibility === 'hidden' };
+  });
+  const grip = (id) => page.$eval('#' + id, (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + 140 }; });
+  const lay0 = await lay();
+  await page.click('#rz-left'); await sleep(200);
+  const lay1 = await lay();
+  check('layout: collapsing the left sidebar gives its space to the view', lay1.lHidden && lay1.stage >= lay0.stage + 200, 'stage ' + lay0.stage + ' -> ' + lay1.stage);
+  await page.click('#rz-left'); await sleep(200);
+  const lay2 = await lay();
+  check('layout: clicking again expands the sidebar', !lay2.lHidden && near(lay2.stage, lay0.stage, 2), 'stage ' + lay2.stage);
+  let g = await grip('rz-left');
+  await page.mouse.move(g.x, g.y); await page.mouse.down(); await page.mouse.move(g.x + 90, g.y, { steps: 8 }); await page.mouse.up(); await sleep(200);
+  const lay3 = await lay();
+  check('layout: dragging the divider widens the left sidebar', Math.abs(lay3.left - (lay2.left + 90)) <= 3 && lay3.stage < lay2.stage, 'left ' + lay2.left + ' -> ' + lay3.left);
+  g = await grip('rz-right');
+  await page.mouse.move(g.x, g.y); await page.mouse.down(); await page.mouse.move(g.x - 70, g.y, { steps: 8 }); await page.mouse.up(); await sleep(200);
+  const lay4 = await lay();
+  check('layout: the right divider works the same way', Math.abs(lay4.right - (lay3.right + 70)) <= 3, 'right ' + lay3.right + ' -> ' + lay4.right);
+  await page.click('#rz-right'); await sleep(200);
+  const lay5 = await lay();
+  check('layout: the right sidebar collapses as well', lay5.rHidden && lay5.stage >= lay4.stage + 200, 'stage ' + lay4.stage + ' -> ' + lay5.stage);
+  await page.click('#rz-right'); await sleep(200);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+  await sleep(400);
+  const lay6 = await lay();
+  check('layout: both widths come back after a reload', Math.abs(lay6.left - lay4.left) <= 2 && Math.abs(lay6.right - lay4.right) <= 2, JSON.stringify({ left: [lay4.left, lay6.left], right: [lay4.right, lay6.right] }));
 
   // ---- loading another model at run time (optional capability) ---------------------------
   if (await page.evaluate(() => typeof window.__asm.loadBundle === 'function')) {

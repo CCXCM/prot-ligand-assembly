@@ -7,6 +7,8 @@ import { solveFit } from './core/fit.js';
 import { addMagnet, addPlanePair } from './core/magnets.js';
 import { march, visibleRec } from './core/picking.js';
 import { buildHalf } from './core/clip.js';
+import { standPlan } from './core/stand.js';
+import { postPlan, postInfo, postBaseTris, postHalfSdfTris } from './core/post.js';
 import { halfFragments } from './core/fragments.js';
 import { initScene, resize, startRenderLoop, renderIfNeeded } from './scene/renderer.js';
 import { buildBed } from './scene/bed.js';
@@ -20,6 +22,7 @@ import { setPick, syncPickUi } from './ui/picking.js';
 import { loadBundle } from './ui/loader.js';
 import { markImportsDirty } from './ui/imports.js';
 import { initServerImport } from './ui/server-import.js';
+import { initLayout } from './ui/layout.js';
 
 // Presentation callbacks the core modules call instead of touching the DOM themselves.
 hooks.refresh = refresh;
@@ -31,7 +34,7 @@ hooks.sessionReset = markImportsDirty;
 const api = {
   S, stats, REC,
   splitN, splitD, refresh, addPlanePair, addMagnet, setPick, solveFit, selectLigand,
-  march, visibleRec, buildHalf, halfFragments, V3, loadBundle,
+  march, visibleRec, buildHalf, halfFragments, standPlan, postPlan, postInfo, postBaseTris, postHalfSdfTris, V3, loadBundle,
 };
 Object.defineProperties(api, {
   LIG: { get: () => LIGS[0], enumerable: true },          // the first ligand; LIGS holds all of them
@@ -70,6 +73,7 @@ function tick() {
 }
 
 async function boot() {
+  initLayout();
   initScene($('#gl'));
   initMagAssets();
   buildBed();
