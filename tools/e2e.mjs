@@ -351,6 +351,38 @@ try {
   const cfgPost = JSON.parse(fs.readFileSync(path.join(dl, f[0]), 'utf8'));
   check('post: settings round-trip through the config', cfgPost.stand && cfgPost.stand.type === 'post' && cfgPost.stand.post && cfgPost.stand.post.dia_mm === 6 && cfgPost.stand.post.depth_mm === 3 && cfgPost.stand.post.base_dia_mm === 44, JSON.stringify(cfgPost.stand));
 
+  // ---- resizable / collapsible side panels -----------------------------------------------
+  const lay = () => page.evaluate(() => {
+    const L = document.querySelector('.panel.left'), R = document.querySelector('.panel.right'), st = document.getElementById('stage');
+    return { left: L.offsetWidth, right: R.offsetWidth, stage: st.clientWidth,
+             lHidden: getComputedStyle(L).visibility === 'hidden', rHidden: getComputedStyle(R).visibility === 'hidden' };
+  });
+  const grip = (id) => page.$eval('#' + id, (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + 140 }; });
+  const lay0 = await lay();
+  await page.click('#rz-left'); await sleep(200);
+  const lay1 = await lay();
+  check('layout: collapsing the left sidebar gives its space to the view', lay1.lHidden && lay1.stage >= lay0.stage + 200, 'stage ' + lay0.stage + ' -> ' + lay1.stage);
+  await page.click('#rz-left'); await sleep(200);
+  const lay2 = await lay();
+  check('layout: clicking again expands the sidebar', !lay2.lHidden && near(lay2.stage, lay0.stage, 2), 'stage ' + lay2.stage);
+  let g = await grip('rz-left');
+  await page.mouse.move(g.x, g.y); await page.mouse.down(); await page.mouse.move(g.x + 90, g.y, { steps: 8 }); await page.mouse.up(); await sleep(200);
+  const lay3 = await lay();
+  check('layout: dragging the divider widens the left sidebar', Math.abs(lay3.left - (lay2.left + 90)) <= 3 && lay3.stage < lay2.stage, 'left ' + lay2.left + ' -> ' + lay3.left);
+  g = await grip('rz-right');
+  await page.mouse.move(g.x, g.y); await page.mouse.down(); await page.mouse.move(g.x - 70, g.y, { steps: 8 }); await page.mouse.up(); await sleep(200);
+  const lay4 = await lay();
+  check('layout: the right divider works the same way', Math.abs(lay4.right - (lay3.right + 70)) <= 3, 'right ' + lay3.right + ' -> ' + lay4.right);
+  await page.click('#rz-right'); await sleep(200);
+  const lay5 = await lay();
+  check('layout: the right sidebar collapses as well', lay5.rHidden && lay5.stage >= lay4.stage + 200, 'stage ' + lay4.stage + ' -> ' + lay5.stage);
+  await page.click('#rz-right'); await sleep(200);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction('window.__asm && window.__asm.ready === true', { timeout: 120000 });
+  await sleep(400);
+  const lay6 = await lay();
+  check('layout: both widths come back after a reload', Math.abs(lay6.left - lay4.left) <= 2 && Math.abs(lay6.right - lay4.right) <= 2, JSON.stringify({ left: [lay4.left, lay6.left], right: [lay4.right, lay6.right] }));
+
   // ---- loading another model at run time (optional capability) ---------------------------
   if (await page.evaluate(() => typeof window.__asm.loadBundle === 'function')) {
     await page.evaluate(async () => { await window.__asm.loadBundle(document.getElementById('asm-data').textContent); });

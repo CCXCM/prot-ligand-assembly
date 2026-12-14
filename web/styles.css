@@ -28,10 +28,30 @@ body {
 button, input, select { font: inherit; color: inherit; }
 
 #app {
+  --left-w: 264px;
+  --right-w: 318px;
   display: grid;
-  grid-template: 52px minmax(0, 1fr) 30px / 264px minmax(0, 1fr) 318px;
+  grid-template: 52px minmax(0, 1fr) 30px / var(--left-w) 8px minmax(0, 1fr) 8px var(--right-w);
   height: 100vh; min-width: 1120px;
 }
+#app.left-collapsed { --left-w: 0px; }
+#app.right-collapsed { --right-w: 0px; }
+#app.left-collapsed .panel.left, #app.right-collapsed .panel.right { visibility: hidden; pointer-events: none; overflow: hidden; border: 0; }
+
+/* ---------- panel dividers (drag to resize, click to collapse) ---------- */
+.resizer {
+  position: relative; background: #0f1215; cursor: col-resize; touch-action: none;
+  border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+}
+.resizer:hover, .resizer.dragging { background: var(--panel-3); }
+.resizer:focus-visible { outline: 1px solid var(--amber); outline-offset: -1px; }
+.resizer .grip {
+  position: absolute; top: 50%; left: 50%; width: 2px; height: 30px; margin: -15px 0 0 -1px;
+  border-radius: 1px; background: var(--line-2);
+}
+.resizer:hover .grip, .resizer.dragging .grip { background: var(--amber); }
+#app.left-collapsed #rz-left .grip, #app.right-collapsed #rz-right .grip { background: var(--amber-2); }
+body.dragging { cursor: col-resize; user-select: none; }
 
 /* ---------- top bar ---------- */
 .topbar {
@@ -105,8 +125,9 @@ button:disabled { opacity: .4; cursor: default; }
 .part:last-of-type { border-bottom: 0; padding-bottom: 0; }
 .part-head { display: flex; align-items: center; gap: 8px; }
 .part-head .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
-.part-head .name { flex: 1; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
-.part-head .dim { font: 400 10.5px/1 var(--f-mono); color: var(--ink-3); letter-spacing: -.04em; white-space: nowrap; }
+.part-head .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+.part-head .dim { flex: none; font: 400 10.5px/1 var(--f-mono); color: var(--ink-3); letter-spacing: -.04em; white-space: nowrap; }
+.part-head .check { flex: none; }
 .part .row { margin-top: 6px; }
 
 .check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }

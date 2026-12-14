@@ -22,6 +22,7 @@ import { setPick, syncPickUi } from './ui/picking.js';
 import { loadBundle } from './ui/loader.js';
 import { markImportsDirty } from './ui/imports.js';
 import { initServerImport } from './ui/server-import.js';
+import { initLayout } from './ui/layout.js';
 
 // Presentation callbacks the core modules call instead of touching the DOM themselves.
 hooks.refresh = refresh;
@@ -72,6 +73,7 @@ function tick() {
 }
 
 async function boot() {
+  initLayout();
   initScene($('#gl'));
   initMagAssets();
   buildBed();
