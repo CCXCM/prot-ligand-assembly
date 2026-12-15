@@ -20,19 +20,27 @@ function resolveModeParam(colorMode) {
   return typeof colorMode === 'string' && COLOR_MODES.includes(colorMode) ? colorMode : 'clearance';
 }
 
-function trimSettings(fit) {
-  const trim = fit && fit.trim ? fit.trim : TRIM_DEFAULTS;
+function trimSettings(trim) {
+  const t = trim && typeof trim === 'object' ? trim : TRIM_DEFAULTS;
   return {
-    enabled: !!trim.enabled,
-    receptorShare: clamp(isNum(trim.receptorShare) ? trim.receptorShare : TRIM_DEFAULTS.receptorShare, 0, 1),
-    fillet: clamp(isNum(trim.fillet) ? trim.fillet : TRIM_DEFAULTS.fillet, 0, 5),
+    enabled: !!t.enabled,
+    receptorShare: clamp(isNum(t.receptorShare) ? t.receptorShare : TRIM_DEFAULTS.receptorShare, 0, 1),
+    fillet: clamp(isNum(t.fillet) ? t.fillet : TRIM_DEFAULTS.fillet, 0, 5),
   };
+}
+
+function ligandTrimSettings(fit) {
+  const list = fit && Array.isArray(fit.ligands) ? fit.ligands : [];
+  return list.map((st) => trimSettings(st && st.trim));
 }
 
 function disabledTrimSummary(settings) {
   return {
-    active: false, receptorShare: settings.receptorShare, fillet: settings.fillet,
-    receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+    active: false, receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+    ligands: settings.map((s) => ({
+      active: false, receptorShare: s.receptorShare, fillet: s.fillet,
+      receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+    })),
   };
 }
 
@@ -140,12 +148,13 @@ export function updateFit(runtime, state) {
   const fit = state.project.fit;
   const scale = fit.scale, target = fit.target, pocketOffset = fit.pocketOffset;
   const ligands = runtime.ligands, rec = runtime.receptor;
-  const trim = trimSettings(fit);
+  const trims = ligandTrimSettings(fit);
+  const anyTrim = trims.some((t) => t.enabled);
   const mode = resolveColorMode(state.view);
   const ligStats = [];
   let trimSummary;
 
-  if (!trim.enabled) {
+  if (!anyTrim) {
     // ---- exact legacy pipeline when local trim is disabled
     for (let k = 0; k < ligands.length; k++) {
       const L = ligands[k], st = fit.ligands[k];
@@ -185,7 +194,7 @@ export function updateFit(runtime, state) {
     rec.geo.attributes.position.needsUpdate = true;
     rec.geo.attributes.color.needsUpdate = true;
     for (let k = 0; k < ligands.length; k++) colorLigand(ligands[k], rec, scale, target, pocketOffset, mode);
-    trimSummary = disabledTrimSummary(trim);
+    trimSummary = disabledTrimSummary(trims);
   } else {
     // ---- local trim deformation + approximate adjusted clearance/colour/stats
     for (let k = 0; k < ligands.length; k++) updatePose(ligands[k], fit.ligands[k], scale);
@@ -232,9 +241,10 @@ export function updateFit(runtime, state) {
       colorLigand(ligands[k], rec, scale, target, pocketOffset, mode, mode === 'clearance' ? trimResult.ligandClearance[k] : undefined);
     }
     trimSummary = {
-      active: !!trimResult.active, receptorShare: trimResult.receptorShare, fillet: trimResult.fillet,
+      active: !!trimResult.active,
       receptorVertices: trimResult.receptorVertices, ligandVertices: trimResult.ligandVertices,
       maxReceptorMm: trimResult.maxReceptorMm, maxLigandMm: trimResult.maxLigandMm,
+      ligands: (trimResult.ligands || []).map((l) => ({ ...l })),
     };
   }
 
@@ -261,11 +271,17 @@ export function solveFitPlan(runtime, state, mode) {
   const fit = state.project.fit;
   const tempFit = {
     ...fit,
-    trim: fit.trim ? { ...fit.trim } : { ...TRIM_DEFAULTS },
-    ligands: fit.ligands.map((st) => ({ ...st, pose: { t: st.pose.t.slice(), r: st.pose.r.slice() } })),
+    ligands: fit.ligands.map((st) => ({
+      ...st,
+      trim: st.trim ? { ...st.trim } : { ...TRIM_DEFAULTS },
+      pose: { t: st.pose.t.slice(), r: st.pose.r.slice() },
+    })),
   };
+  if ('trim' in tempFit) delete tempFit.trim;
   const tempState = { ...state, project: { ...state.project, fit: tempFit } };
-  const trimEnabled = !!(tempFit.trim && tempFit.trim.enabled);
+  // The trim-mode solve branch is selected by the selected ligand's trim flag; if that ligand is
+  // not trimmed, use the normal fit loop even when other ligands have trim enabled.
+  const trimEnabled = !!trimSettings(tempFit.ligands[selected] && tempFit.ligands[selected].trim).enabled;
   let stats = null;
   if (!trimEnabled) {
     for (let it = 0; it < 8; it++) {

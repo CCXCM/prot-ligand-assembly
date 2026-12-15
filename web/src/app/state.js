@@ -4,7 +4,10 @@ export const PROJECT_VERSION = 2;
 export const PROJECT_FILENAME = 'asm-project.json';
 
 export function defaultLigandFit() {
-  return { scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] } };
+  return {
+    scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] },
+    trim: { enabled: false, receptorShare: 0.5, fillet: 1.5 },
+  };
 }
 
 /** Create the canonical initial state for a model with nLigands ligands. */
@@ -14,7 +17,6 @@ export function createInitialState(nLigands = 0) {
     project: {
       fit: {
         scale: 1.0, target: 0.2, pocketOffset: 0,
-        trim: { enabled: false, receptorShare: 0.5, fillet: 1.5 },
         ligands: Array.from({ length: n }, () => defaultLigandFit()),
       },
       split: { enabled: false, az: 0, el: 0, offset: 0, anchor: null },

@@ -263,35 +263,56 @@ function defaultLigSdfAt(lig, ligState, scale, x, y, z) {
   return s * lig.sdf.at(c.x + (lx - c.x) / s, c.y + (ly - c.y) / s, c.z + (lz - c.z) / s) + aa(ligState.offset, scale);
 }
 
+function trimSettings(trim) {
+  const t = trim && typeof trim === 'object' ? trim : TRIM_DEFAULTS;
+  return {
+    enabled: !!t.enabled,
+    receptorShare: clamp(isNum(t.receptorShare) ? t.receptorShare : TRIM_DEFAULTS.receptorShare, 0, 1),
+    fillet: clamp(isNum(t.fillet) ? t.fillet : TRIM_DEFAULTS.fillet, 0, 5),
+  };
+}
+
+function disabledTrimSummary(settings) {
+  return {
+    active: false, receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+    ligands: settings.map((s) => ({
+      active: false, receptorShare: s.receptorShare, fillet: s.fillet,
+      receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+    })),
+  };
+}
+
 /**
  * Apply local trim to runtime receptor/ligand geometries (mutates positions, recomputes rendered
  * vertex normals, keeps base/normals untouched). Ligand poses/poseR/poseT must already be updated.
- * Raw displacements are solved along each vertex inward normal against the opposite SDF with a safety
- * margin, diffused with obstacle u>=raw, then applied; conservative effective clearances and the
- * receptor correction field are built from the trimmed meshes.
+ * Trim is configured per ligand (`fit.ligands[k].trim`, defaults if missing): only enabled ligands
+ * trim; each has its own receptorShare/fillet. Raw displacements are solved along each vertex inward
+ * normal against the opposite SDF with a safety margin, each enabled ligand's receptor contribution is
+ * smoothed separately with its own fillet and combined per receptor vertex by max; ligand fields are
+ * smoothed per ligand. Conservative effective clearances and the receptor correction field are built
+ * from the trimmed meshes. No enabled ligands returns the disabled summary without mutating geometry.
  * @param {object} runtime
  * @param {object} state
  * @param {Function} [ligSdfAt] injected evaluator (same signature as fit.js ligSdfAt)
- * @returns {{active:boolean, receptorShare:number, fillet:number, receptorVertices:number,
- *   ligandVertices:number, maxReceptorMm:number, maxLigandMm:number,
+ * @returns {{active:boolean, receptorVertices:number, ligandVertices:number,
+ *   maxReceptorMm:number, maxLigandMm:number, ligands:Array<object>,
  *   receptorClearance: Float64Array, ligandClearance: Array<Float64Array>}}
  */
 export function applyTrim(runtime, state, ligSdfAt) {
-  const fit = state.project.fit, trim = fit.trim || {};
+  const fit = state.project.fit;
   const scale = fit.scale, targetMm = fit.target, pocketOffset = fit.pocketOffset;
-  const receptorShare = clamp(isNum(trim.receptorShare) ? trim.receptorShare : TRIM_DEFAULTS.receptorShare, 0, 1);
-  const fillet = clamp(isNum(trim.fillet) ? trim.fillet : TRIM_DEFAULTS.fillet, 0, 5);
   const evalLigSdf = typeof ligSdfAt === 'function' ? ligSdfAt : defaultLigSdfAt;
   const rec = runtime.receptor, ligands = runtime.ligands;
   const nR = rec.n, nL = ligands.length;
+  const settings = ligands.map((_, k) => trimSettings(fit.ligands && fit.ligands[k] ? fit.ligands[k].trim : null));
+  const anyEnabled = settings.some((s) => s.enabled);
   const targetA = aa(targetMm, scale) + Math.max(aa(TRIM_SAFETY_MM, scale), TRIM_SAFETY_MM);
   const dR = aa(pocketOffset, scale);
   const emptyClearance = (k) => new Float64Array(ligands[k] ? ligands[k].n : 0);
-  if (!nL || !nR) {
+  if (!nL || !nR || !anyEnabled) {
     runtime.trimCorrection = null;
     return {
-      active: false, receptorShare, fillet, receptorVertices: 0, ligandVertices: 0,
-      maxReceptorMm: 0, maxLigandMm: 0,
+      ...disabledTrimSummary(settings),
       receptorClearance: new Float64Array(nR), ligandClearance: ligands.map((_, k) => emptyClearance(k)),
     };
   }
@@ -305,7 +326,6 @@ export function applyTrim(runtime, state, ligSdfAt) {
     recPos0[j3 + 2] = rec.base[j3 + 2] - dR * rec.normals[j3 + 2];
   }
   const ligPos0 = [], ligNrm0 = [], clL = [], needL = [], rawL = [];
-  const ligShare = 1 - receptorShare;
   for (let k = 0; k < nL; k++) {
     const L = ligands[k], st = fit.ligands[k];
     const s = st.scale, dL = aa(st.offset, scale), c = L.c, R = L.poseR, T = L.poseT;
@@ -328,53 +348,66 @@ export function applyTrim(runtime, state, ligSdfAt) {
     ligPos0.push(pos); ligNrm0.push(nrm); clL.push(cl); needL.push(need); rawL.push(raw);
   }
 
-  // 2. root-solved raw displacements: each vertex moves along its inward normal until the opposite SDF
-  // reaches its share of the (safety-padded) need; receptor raw is the per-vertex max over ligands.
-  if (ligShare > 0) {
-    for (let k = 0; k < nL; k++) {
-      const L = ligands[k], pos = ligPos0[k], nrm = ligNrm0[k], cl = clL[k], need = needL[k], raw = rawL[k];
-      for (let i = 0; i < L.n; i++) {
-        const part = ligShare * need[i];
-        if (!(part > 0)) continue;
-        const i3 = 3 * i, px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];
-        const nx = nrm[i3], ny = nrm[i3 + 1], nz = nrm[i3 + 2];
-        const goal = cl[i] + part;
-        raw[i] = solveAlongNormal((d) => rec.sdf.at(px - d * nx, py - d * ny, pz - d * nz) + dR, cl[i], goal, part);
-      }
-    }
-  }
-  const rawR = new Float64Array(nR);
-  if (receptorShare > 0) {
-    for (let k = 0; k < nL; k++) {
-      const L = ligands[k], st = fit.ligands[k];
-      for (let j = 0; j < nR; j++) {
-        const j3 = 3 * j, qx = recPos0[j3], qy = recPos0[j3 + 1], qz = recPos0[j3 + 2];
-        const clR = evalLigSdf(L, st, scale, qx, qy, qz);
-        if (!(clR < targetA)) continue;
-        const need = targetA - clR, part = receptorShare * need;
-        if (!(part > 0)) continue;
-        const nx = rec.normals[j3], ny = rec.normals[j3 + 1], nz = rec.normals[j3 + 2];
-        const goal = clR + part;
-        const raw = solveAlongNormal((d) => evalLigSdf(L, st, scale, qx - d * nx, qy - d * ny, qz - d * nz), clR, goal, part);
-        if (raw > rawR[j]) rawR[j] = raw;
-      }
+  // 2. root-solved raw ligand displacements: only enabled ligands trim, each with its own share.
+  for (let k = 0; k < nL; k++) {
+    const s = settings[k];
+    if (!s.enabled) continue;
+    const ligShare = 1 - s.receptorShare;
+    if (!(ligShare > 0)) continue;
+    const L = ligands[k], pos = ligPos0[k], nrm = ligNrm0[k], cl = clL[k], need = needL[k], raw = rawL[k];
+    for (let i = 0; i < L.n; i++) {
+      const part = ligShare * need[i];
+      if (!(part > 0)) continue;
+      const i3 = 3 * i, px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];
+      const nx = nrm[i3], ny = nrm[i3 + 1], nz = nrm[i3 + 2];
+      const goal = cl[i] + part;
+      raw[i] = solveAlongNormal((d) => rec.sdf.at(px - d * nx, py - d * ny, pz - d * nz) + dR, cl[i], goal, part);
     }
   }
 
-  // 3. fillet diffusion (CSR adjacency cached on each runtime entity)
+  // 3. per-enabled-ligand receptor raw contribution, smoothed separately with that ligand's fillet and
+  // combined per receptor vertex by max; ligand fields are smoothed per enabled ligand with own fillet.
   const adjR = getAdjacency(rec);
-  const uR = diffuseField(rawR, adjR, smoothingIterations(fillet, adjR.avgEdge * scale));
+  const recIterEdge = adjR.avgEdge * scale;
+  const uR = new Float64Array(nR);
+  let uRInit = false;
+  const uRByLig = [];
+  for (let k = 0; k < nL; k++) {
+    const s = settings[k];
+    let uRk = null;
+    if (s.enabled) {
+      const L = ligands[k], st = fit.ligands[k];
+      const rawRk = new Float64Array(nR);
+      if (s.receptorShare > 0) {
+        for (let j = 0; j < nR; j++) {
+          const j3 = 3 * j, qx = recPos0[j3], qy = recPos0[j3 + 1], qz = recPos0[j3 + 2];
+          const clR = evalLigSdf(L, st, scale, qx, qy, qz);
+          if (!(clR < targetA)) continue;
+          const need = targetA - clR, part = s.receptorShare * need;
+          if (!(part > 0)) continue;
+          const nx = rec.normals[j3], ny = rec.normals[j3 + 1], nz = rec.normals[j3 + 2];
+          const goal = clR + part;
+          const raw = solveAlongNormal((d) => evalLigSdf(L, st, scale, qx - d * nx, qy - d * ny, qz - d * nz), clR, goal, part);
+          if (raw > rawRk[j]) rawRk[j] = raw;
+        }
+      }
+      uRk = diffuseField(rawRk, adjR, smoothingIterations(s.fillet, recIterEdge));
+      if (!uRInit) { uR.set(uRk); uRInit = true; }
+      else for (let j = 0; j < nR; j++) if (uRk[j] > uR[j]) uR[j] = uRk[j];
+    }
+    uRByLig.push(uRk);
+  }
   const uL = [];
   for (let k = 0; k < nL; k++) {
-    const L = ligands[k], st = fit.ligands[k], adj = getAdjacency(L);
-    uL.push(diffuseField(rawL[k], adj, smoothingIterations(fillet, adj.avgEdge * st.scale * scale)));
+    const L = ligands[k], st = fit.ligands[k], s = settings[k];
+    if (!s.enabled) { uL.push(new Float64Array(L.n)); continue; }
+    const adj = getAdjacency(L);
+    uL.push(diffuseField(rawL[k], adj, smoothingIterations(s.fillet, adj.avgEdge * st.scale * scale)));
   }
 
   // 4. displace along inward normals and recompute rendered vertex normals (base normals stay untouched)
-  let maxR = 0, maxLdisp = 0;
   for (let j = 0; j < nR; j++) {
     const j3 = 3 * j, u = uR[j];
-    if (u > maxR) maxR = u;
     rec.positions[j3] = recPos0[j3] - u * rec.normals[j3];
     rec.positions[j3 + 1] = recPos0[j3 + 1] - u * rec.normals[j3 + 1];
     rec.positions[j3 + 2] = recPos0[j3 + 2] - u * rec.normals[j3 + 2];
@@ -386,7 +419,6 @@ export function applyTrim(runtime, state, ligSdfAt) {
     const L = ligands[k], pos = L.positions, nrm = ligNrm0[k], u = uL[k];
     for (let i = 0; i < L.n; i++) {
       const i3 = 3 * i, d = u[i];
-      if (d > maxLdisp) maxLdisp = d;
       pos[i3] = ligPos0[k][i3] - d * nrm[i3];
       pos[i3 + 1] = ligPos0[k][i3 + 1] - d * nrm[i3 + 1];
       pos[i3 + 2] = ligPos0[k][i3 + 2] - d * nrm[i3 + 2];
@@ -457,13 +489,28 @@ export function applyTrim(runtime, state, ligSdfAt) {
     receptorClearance[j] = best === Infinity ? 8 : best;
   }
 
-  // 8. trim summary
-  let receptorVertices = 0, ligandVertices = 0;
-  for (let j = 0; j < nR; j++) if (uR[j] > MOVE_EPS) receptorVertices++;
-  for (let k = 0; k < nL; k++) for (let i = 0; i < ligands[k].n; i++) if (uL[k][i] > MOVE_EPS) ligandVertices++;
+  // 8. trim summary: top-level aggregate + per-ligand contributions/active flags
+  let receptorVertices = 0, ligandVertices = 0, maxR = 0, maxLdisp = 0;
+  for (let j = 0; j < nR; j++) { const u = uR[j]; if (u > MOVE_EPS) receptorVertices++; if (u > maxR) maxR = u; }
+  const ligandsSummary = [];
+  for (let k = 0; k < nL; k++) {
+    const s = settings[k], u = uL[k], uRk = uRByLig[k];
+    let lv = 0, lmax = 0, rv = 0, rmax = 0;
+    for (let i = 0; i < ligands[k].n; i++) { const v = u[i]; if (v > MOVE_EPS) { lv++; ligandVertices++; } if (v > lmax) lmax = v; }
+    if (lmax > maxLdisp) maxLdisp = lmax;
+    if (s.enabled && uRk) {
+      for (let j = 0; j < nR; j++) { const v = uRk[j]; if (v > MOVE_EPS) rv++; if (v > rmax) rmax = v; }
+    }
+    ligandsSummary.push({
+      active: s.enabled, receptorShare: s.receptorShare, fillet: s.fillet,
+      receptorVertices: rv, ligandVertices: lv,
+      maxReceptorMm: rmax * scale, maxLigandMm: lmax * scale,
+    });
+  }
   return {
-    active: true, receptorShare, fillet, receptorVertices, ligandVertices,
+    active: true, receptorVertices, ligandVertices,
     maxReceptorMm: maxR * scale, maxLigandMm: maxLdisp * scale,
+    ligands: ligandsSummary,
     receptorClearance, ligandClearance,
   };
 }

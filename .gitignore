@@ -4,6 +4,7 @@
 .claude/
 .agents/
 out/
+docs/
 bin/
 build/
 dist/

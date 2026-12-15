@@ -450,12 +450,14 @@ try {
     window.__receptorTrisBase = Array.from(a.exportData('receptor').triangles);
     window.__ligandTrisBase = Array.from(a.exportData('ligand:0').triangles);
     return {
-      trim: JSON.parse(JSON.stringify(a.state.project.fit.trim)), active: a.derived.fit.trim.active, minClear: a.derived.fit.minClear,
+      trim: JSON.parse(JSON.stringify(a.state.project.fit.ligands[0].trim)), noGlobalTrim: !('trim' in a.state.project.fit),
+      active: a.derived.fit.trim.active, minClear: a.derived.fit.minClear,
       checked: document.getElementById('c-trim').checked, share: document.getElementById('r-trim-share').value, fillet: document.getElementById('r-trim-fillet').value,
       info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
+      title: document.getElementById('h-trim-title').textContent,
     };
   });
-  check('trim controls start disabled with defaults and idle info', trimBase.checked === false && trimBase.active === false && trimBase.trim.enabled === false && trimBase.share === '50' && trimBase.fillet === '1.5' && trimBase.info === '' && trimBase.infoState === 'idle' && near(trimBase.minClear, s0.minClear, 1e-6), JSON.stringify(trimBase));
+  check('trim controls start disabled with per-ligand defaults and idle info', trimBase.noGlobalTrim && trimBase.checked === false && trimBase.active === false && trimBase.trim.enabled === false && trimBase.share === '50' && trimBase.fillet === '1.5' && trimBase.info === '' && trimBase.infoState === 'idle' && trimBase.title.includes('X77') && near(trimBase.minClear, s0.minClear, 1e-6), JSON.stringify(trimBase));
   await setChk('c-trim', true);
   await sleep(60);
   const trimOn = await page.evaluate(() => {
@@ -465,11 +467,13 @@ try {
     let maxDiffR = 0, maxDiffL = 0;
     for (let i = 0; i < curR.length; i++) maxDiffR = Math.max(maxDiffR, Math.abs(curR[i] - baseR[i]));
     for (let i = 0; i < curL.length; i++) maxDiffL = Math.max(maxDiffL, Math.abs(curL[i] - baseL[i]));
-    const t = a.derived.fit.trim;
+    const t = a.derived.fit.trim, tl = t.ligands[0];
     return {
-      active: t.active, recV: t.receptorVertices, ligV: t.ligandVertices, maxR: t.maxReceptorMm, maxL: t.maxLigandMm,
+      active: t.active, recV: tl.receptorVertices, ligV: tl.ligandVertices, maxR: tl.maxReceptorMm, maxL: tl.maxLigandMm,
+      share: tl.receptorShare, fillet: tl.fillet, ligands: t.ligands.length, topRecV: t.receptorVertices, topLigV: t.ligandVertices,
       minClear: a.derived.fit.minClear, tight: a.derived.fit.tight, contact: a.derived.fit.contact, buried: a.derived.fit.buried,
-      stateEnabled: a.state.project.fit.trim.enabled, maxDiffR, maxDiffL,
+      stateEnabled: a.state.project.fit.ligands[0].trim.enabled, maxDiffR, maxDiffL,
+      title: document.getElementById('h-trim-title').textContent,
       info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
       infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
       infoTable: !!document.querySelector('#trim-info .stat-table'),
@@ -477,18 +481,18 @@ try {
       mClear: document.getElementById('m-clear').textContent,
     };
   });
-  check('enabling trim caps the fit at target and shows ok / 可装配', trimOn.active && trimOn.stateEnabled && trimOn.recV === 1820 && trimOn.ligV === 1687 && near(trimOn.maxR, 0.56195, 1e-4) && near(trimOn.maxL, 0.53915, 1e-4) && near(trimOn.minClear, 0.2, 1e-6) && trimOn.tight === 0 && near(trimOn.contact, 0.8414186710150836, 1e-6) && near(trimOn.buried, 0.8801467590705259, 1e-6) && trimOn.maxDiffR > 0.05 && trimOn.maxDiffL > 0.05 && trimOn.infoTable && trimOn.infoRows['受体削除'] === '1820 点' && trimOn.infoRows['配体削除'] === '1687 点' && trimOn.infoRows['最大削除'] === '0.56 mm' && trimOn.infoState === 'ok' && trimOn.vFitText === '可装配' && trimOn.vFitState === 'ok' && trimOn.mClear.includes('0.20'), JSON.stringify(trimOn).slice(0, 360));
+  check('enabling selected-ligand trim caps the fit at target and shows ok / 可装配', trimOn.active && trimOn.stateEnabled && trimOn.ligands === 1 && trimOn.share === 0.5 && trimOn.fillet === 1.5 && trimOn.recV === 1820 && trimOn.ligV === 1687 && trimOn.topRecV === 1820 && trimOn.topLigV === 1687 && near(trimOn.maxR, 0.56195, 1e-4) && near(trimOn.maxL, 0.53915, 1e-4) && near(trimOn.minClear, 0.2, 1e-6) && trimOn.tight === 0 && near(trimOn.contact, 0.8414186710150836, 1e-6) && near(trimOn.buried, 0.8801467590705259, 1e-6) && trimOn.maxDiffR > 0.05 && trimOn.maxDiffL > 0.05 && trimOn.infoTable && trimOn.infoRows['受体削除'] === '1820 点' && trimOn.infoRows['配体削除'] === '1687 点' && trimOn.infoRows['最大削除'] === '0.56 mm' && trimOn.infoState === 'ok' && trimOn.vFitText === '可装配' && trimOn.vFitState === 'ok' && trimOn.mClear.includes('0.20') && trimOn.title.includes('X77'), JSON.stringify(trimOn).slice(0, 360));
   await setRange('r-trim-share', 0);
-  const trimShare0 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.trim.receptorShare, t: a.derived.fit.trim, minClear: a.derived.fit.minClear, info: document.getElementById('trim-info').textContent, infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])) }; });
+  const trimShare0 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.ligands[0].trim.receptorShare, t: a.derived.fit.trim, lsum: a.derived.fit.trim.ligands[0], minClear: a.derived.fit.minClear, info: document.getElementById('trim-info').textContent, infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])) }; });
   await setRange('r-trim-share', 100);
-  const trimShare1 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.trim.receptorShare, t: a.derived.fit.trim, minClear: a.derived.fit.minClear, tight: a.derived.fit.tight, info: document.getElementById('trim-info').textContent, infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])) }; });
+  const trimShare1 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.ligands[0].trim.receptorShare, t: a.derived.fit.trim, lsum: a.derived.fit.trim.ligands[0], minClear: a.derived.fit.minClear, tight: a.derived.fit.tight, info: document.getElementById('trim-info').textContent, infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])) }; });
   await setRange('r-trim-share', 50);
-  check('trim share slider 0/100 trims only ligand / only receptor, caps share-0 stats and keeps share-1 conservative', trimShare0.share === 0 && trimShare0.t.receptorVertices === 0 && trimShare0.t.ligandVertices === 1731 && near(trimShare0.minClear, 0.2, 1e-6) && trimShare0.infoRows['受体削除'] === '0 点' && trimShare1.share === 1 && trimShare1.t.ligandVertices === 0 && trimShare1.t.receptorVertices === 1886 && near(trimShare1.minClear, 0.15919698439827876, 1e-5) && trimShare1.tight > 0 && trimShare1.infoRows['配体削除'] === '0 点', JSON.stringify({ s0: trimShare0.t, s0min: trimShare0.minClear, s1: trimShare1.t, s1min: trimShare1.minClear, s1tight: trimShare1.tight }));
+  check('trim share slider 0/100 trims only ligand / only receptor, caps share-0 stats and keeps share-1 conservative', trimShare0.share === 0 && trimShare0.lsum.receptorShare === 0 && trimShare0.lsum.receptorVertices === 0 && trimShare0.lsum.ligandVertices === 1731 && trimShare0.t.receptorVertices === 0 && trimShare0.t.ligandVertices === 1731 && near(trimShare0.minClear, 0.2, 1e-6) && trimShare0.infoRows['受体削除'] === '0 点' && trimShare1.share === 1 && trimShare1.lsum.receptorShare === 1 && trimShare1.lsum.ligandVertices === 0 && trimShare1.lsum.receptorVertices === 1886 && trimShare1.t.ligandVertices === 0 && trimShare1.t.receptorVertices === 1886 && near(trimShare1.minClear, 0.15919698439827876, 1e-5) && trimShare1.tight > 0 && trimShare1.infoRows['配体削除'] === '0 点', JSON.stringify({ s0: trimShare0.lsum, s0min: trimShare0.minClear, s1: trimShare1.lsum, s1min: trimShare1.minClear, s1tight: trimShare1.tight }));
   await setRange('r-trim-fillet', 0);
-  const trimFil0 = await page.evaluate(() => ({ ...window.__asm.derived.fit.trim }));
+  const trimFil0 = await page.evaluate(() => ({ ...window.__asm.derived.fit.trim, stateFillet: window.__asm.state.project.fit.ligands[0].trim.fillet }));
   await setRange('r-trim-fillet', 1.5);
-  const trimFil15 = await page.evaluate(() => ({ ...window.__asm.derived.fit.trim }));
-  check('trim fillet slider changes smoothing reach while keeping raw maxima', trimFil0.receptorVertices === 540 && trimFil0.ligandVertices === 631 && trimFil15.receptorVertices === 1820 && trimFil15.ligandVertices === 1687 && near(trimFil0.maxReceptorMm, trimFil15.maxReceptorMm, 1e-6) && trimFil15.receptorVertices > trimFil0.receptorVertices, JSON.stringify({ f0: trimFil0, f15: trimFil15 }));
+  const trimFil15 = await page.evaluate(() => ({ ...window.__asm.derived.fit.trim, stateFillet: window.__asm.state.project.fit.ligands[0].trim.fillet }));
+  check('trim fillet slider changes smoothing reach while keeping raw maxima', trimFil0.stateFillet === 0 && trimFil0.ligands[0].fillet === 0 && trimFil0.receptorVertices === 540 && trimFil0.ligandVertices === 631 && trimFil15.stateFillet === 1.5 && trimFil15.ligands[0].fillet === 1.5 && trimFil15.receptorVertices === 1820 && trimFil15.ligandVertices === 1687 && near(trimFil0.maxReceptorMm, trimFil15.maxReceptorMm, 1e-6) && trimFil15.receptorVertices > trimFil0.receptorVertices, JSON.stringify({ f0: trimFil0, f15: trimFil15 }));
   await click('b-fit-reset');
   await sleep(60);
   const trimReset = await page.evaluate(() => {
@@ -499,13 +503,14 @@ try {
     for (let i = 0; i < curR.length; i++) maxDiffR = Math.max(maxDiffR, Math.abs(curR[i] - baseR[i]));
     for (let i = 0; i < curL.length; i++) maxDiffL = Math.max(maxDiffL, Math.abs(curL[i] - baseL[i]));
     return {
-      trim: JSON.parse(JSON.stringify(a.state.project.fit.trim)), active: a.derived.fit.trim.active,
+      trim: JSON.parse(JSON.stringify(a.state.project.fit.ligands[0].trim)), noGlobalTrim: !('trim' in a.state.project.fit),
+      active: a.derived.fit.trim.active, ligands: a.derived.fit.trim.ligands.length,
       minClear: a.derived.fit.minClear, checked: document.getElementById('c-trim').checked,
       share: document.getElementById('r-trim-share').value, fillet: document.getElementById('r-trim-fillet').value,
       info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s, maxDiffR, maxDiffL,
     };
   });
-  check('fit reset clears trim, restores baseline clearance/export and idle info', trimReset.trim.enabled === false && trimReset.active === false && trimReset.checked === false && trimReset.share === '50' && trimReset.fillet === '1.5' && near(trimReset.minClear, s0.minClear, 1e-6) && trimReset.info === '' && trimReset.infoState === 'idle' && trimReset.maxDiffR < 1e-9 && trimReset.maxDiffL < 1e-9, JSON.stringify(trimReset));
+  check('fit reset clears trim, restores baseline clearance/export and idle info', trimReset.noGlobalTrim && trimReset.trim.enabled === false && trimReset.active === false && trimReset.ligands === 1 && trimReset.checked === false && trimReset.share === '50' && trimReset.fillet === '1.5' && near(trimReset.minClear, s0.minClear, 1e-6) && trimReset.info === '' && trimReset.infoState === 'idle' && trimReset.maxDiffR < 1e-9 && trimReset.maxDiffL < 1e-9, JSON.stringify(trimReset));
 
   // ---- 3D gizmo: bar, modes, shortcuts, granularity, drags and Esc cancel -----------------
   const gizmoInit = await page.evaluate(() => {
@@ -1067,7 +1072,7 @@ try {
     cfg.format === 'asm-project' && cfg.version === 2 &&
     cfg.model && cfg.model.receptor === '6W63' && cfg.model.ligands.join() === 'X77' &&
     cfg.fit && cfg.fit.ligands.length === 1 && cfg.fit.ligands[0].name === 'X77' &&
-    cfg.fit.trim && cfg.fit.trim.enabled === false && cfg.fit.trim.receptor_share === 0.5 && cfg.fit.trim.fillet_mm === 1.5 &&
+    !('trim' in cfg.fit) && cfg.fit.ligands[0].trim && cfg.fit.ligands[0].trim.enabled === false && cfg.fit.ligands[0].trim.receptor_share === 0.5 && cfg.fit.ligands[0].trim.fillet_mm === 1.5 &&
     cfg.connectors && cfg.connectors.magnets.length === 2 &&
     cfg.connectors.dowel && cfg.connectors.dowel.enabled === false && cfg.connectors.dowel.az_deg === 0 && cfg.connectors.dowel.el_deg === 90 && cfg.connectors.dowel.axis === 'com' && cfg.connectors.dowel.offset_u_mm === 0 && cfg.connectors.dowel.offset_v_mm === 0 &&
     cfg.connectors.magnet.hole_depth_mm === 2 && cfg.connectors.magnet.hole_gap_mm === 0.15 && cfg.connectors.magnet.holes_enabled === true &&
@@ -1298,7 +1303,7 @@ try {
     cfgPost.connectors.dowel.diameter_mm === 6 && cfgPost.connectors.dowel.depth_mm === 3 && cfgPost.connectors.dowel.base_diameter_mm === 44 &&
     cfgPost.connectors.dowel.az_deg === 0 && cfgPost.connectors.dowel.el_deg === 90 && cfgPost.connectors.dowel.axis === 'com' &&
     cfgPost.connectors.dowel.offset_u_mm === 0 && cfgPost.connectors.dowel.offset_v_mm === 0 &&
-    cfgPost.fit && cfgPost.fit.trim && cfgPost.fit.trim.enabled === false && cfgPost.fit.trim.receptor_share === 0.5 && cfgPost.fit.trim.fillet_mm === 1.5 &&
+    cfgPost.fit && !('trim' in cfgPost.fit) && cfgPost.fit.ligands[0].trim && cfgPost.fit.ligands[0].trim.enabled === false && cfgPost.fit.ligands[0].trim.receptor_share === 0.5 && cfgPost.fit.ligands[0].trim.fillet_mm === 1.5 &&
     cfgPost.stand && cfgPost.stand.enabled === true,
     JSON.stringify(cfgPost.connectors && cfgPost.connectors.dowel));
 
@@ -1369,8 +1374,8 @@ try {
     near(v1.fit.target, 0.25, 1e-9) && near(v1.fit.pocketOffset, 0.35, 1e-9) &&
     near(v1.fit.ligands[0].scale, 0.9, 1e-9) && near(v1.fit.ligands[0].offset, 0.2, 1e-9) &&
     v1.fit.ligands[0].pose.t[0] === 1 && v1.fit.ligands[0].pose.r[2] === 15 &&
-    v1.fit.trim && v1.fit.trim.enabled === false && v1.fit.trim.receptorShare === 0.5 && v1.fit.trim.fillet === 1.5,
-    JSON.stringify({ pocket: v1.fit.pocketOffset, pose: v1.fit.ligands[0].pose, trim: v1.fit.trim }));
+    !('trim' in v1.fit) && v1.fit.ligands.every((lf) => lf.trim && lf.trim.enabled === false && lf.trim.receptorShare === 0.5 && lf.trim.fillet === 1.5),
+    JSON.stringify({ pocket: v1.fit.pocketOffset, pose: v1.fit.ligands[0].pose, trims: v1.fit.ligands.map((lf) => lf.trim) }));
   check('v1 migration: shape stand, holes, printer and split plane are restored',
     v1.stand.enabled === true && v1.stand.axis === 'mid' && near(v1.stand.az, 20, 1e-9) && v1.dowel.enabled === false &&
     v1.dowel.az === 0 && v1.dowel.el === 90 && v1.dowel.axis === 'com' && v1.dowel.offU === 0 && v1.dowel.offV === 0 &&
@@ -1592,29 +1597,127 @@ try {
     check('two ligands: clearances are tracked per ligand and the worst is shown', near(m0.clear[0], -0.680, 0.005) && near(m0.clear[1], 1.465, 0.01) && near(m0.worst, m0.clear[0], 1e-9), m0.clear.map((v) => v.toFixed(3)).join(' / '));
     check('two ligands: list, chips, table and export buttons', m0.rows === 2 && m0.chips === 2 && m0.buttons === '0,1,all' && !m0.tableHidden && m0.title.includes('X77') && m0.title.includes('SPH') && m0.brandSub.includes('X77') && m0.verdicts === 3 && m0.gizmoTarget.includes('X77'), m0.buttons + ' | ' + m0.title + ' | ' + m0.gizmoTarget);
 
-    // multi-ligand trim: only the overlapping ligand is shaved, others stay untouched
+    // multi-ligand per-ligand trim: controls act on the selected ligand; switching preserves each ligand's trim
     const lig1PosBefore = await p2.evaluate(() => Array.from(window.__asm.runtime.ligands[1].positions));
+    await p2.evaluate(() => {
+      const a = window.__asm;
+      window.__multiTrimBase = {
+        rec: Array.from(a.exportData('receptor').triangles),
+        l0: Array.from(a.exportData('ligand:0').triangles),
+        l1: Array.from(a.exportData('ligand:1').triangles),
+        l1pos: Array.from(a.runtime.ligands[1].positions),
+      };
+    });
+    const mTrimBase = await p2.evaluate(() => {
+      const a = window.__asm;
+      return {
+        selected: a.state.session.selectedLigand, noGlobalTrim: !('trim' in a.state.project.fit),
+        ligand0: JSON.parse(JSON.stringify(a.state.project.fit.ligands[0].trim)),
+        ligand1: JSON.parse(JSON.stringify(a.state.project.fit.ligands[1].trim)),
+        checked: document.getElementById('c-trim').checked, share: document.getElementById('r-trim-share').value, fillet: document.getElementById('r-trim-fillet').value,
+        info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
+        title: document.getElementById('h-trim-title').textContent, active: a.derived.fit.trim.active,
+      };
+    });
+    check('multi-ligand trim controls start disabled per ligand with selected title', mTrimBase.selected === 0 && mTrimBase.noGlobalTrim && mTrimBase.active === false && mTrimBase.ligand0.enabled === false && mTrimBase.ligand1.enabled === false && mTrimBase.checked === false && mTrimBase.share === '50' && mTrimBase.fillet === '1.5' && mTrimBase.info === '' && mTrimBase.infoState === 'idle' && mTrimBase.title.includes('X77'), JSON.stringify(mTrimBase).slice(0, 260));
     await setChk('c-trim', true, p2);
     await sleep(60);
     const mTrim = await p2.evaluate(() => {
-      const a = window.__asm;
+      const a = window.__asm, base = window.__multiTrimBase;
+      const diff = (cur, old) => { let d = 0; const n = Math.min(cur.length, old.length); for (let i = 0; i < n; i++) d = Math.max(d, Math.abs(cur[i] - old[i])); return d; };
       const pos1 = a.runtime.ligands[1].positions;
       return {
         active: a.derived.fit.trim.active, recV: a.derived.fit.trim.receptorVertices, ligV: a.derived.fit.trim.ligandVertices,
+        maxR: a.derived.fit.trim.maxReceptorMm, maxL: a.derived.fit.trim.maxLigandMm,
         clear: a.derived.fit.ligands.map((l) => l.minClear), clear0: a.derived.fit.minClear,
         info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
         infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
-        lig1Same: pos1.every((v, i) => v === a.runtime.ligands[1].positions[i]),
+        ligand0: JSON.parse(JSON.stringify(a.state.project.fit.ligands[0].trim)),
+        ligand1: JSON.parse(JSON.stringify(a.state.project.fit.ligands[1].trim)),
+        lsum: a.derived.fit.trim.ligands.map((l) => ({ active: l.active, receptorShare: l.receptorShare, fillet: l.fillet, recV: l.receptorVertices, ligV: l.ligandVertices })),
+        lig1Same: pos1.every((v, i) => v === base.l1pos[i]),
+        diffRec: diff(a.exportData('receptor').triangles, base.rec),
+        diffL0: diff(a.exportData('ligand:0').triangles, base.l0),
+        diffL1: diff(a.exportData('ligand:1').triangles, base.l1),
+        title: document.getElementById('h-trim-title').textContent,
       };
     });
-    check('multi-ligand trim deforms only the overlapping ligand and lists combined stats', mTrim.active && mTrim.recV === 1820 && mTrim.ligV === 1687 && near(mTrim.clear[0], 0.2, 1e-6) && near(mTrim.clear[1], m0.clear[1], 1e-6) && near(mTrim.clear0, mTrim.clear[0], 1e-9) && mTrim.infoRows['受体削除'] === '1820 点' && mTrim.infoRows['配体削除'] === '1687 点' && mTrim.infoState === 'ok', JSON.stringify(mTrim).slice(0, 320));
-    await click('b-fit-reset', p2);
-    await sleep(60);
-    const mTrimReset = await p2.evaluate(() => {
+    check('multi-ligand trim deforms only the overlapping ligand and lists combined stats', mTrim.active && mTrim.recV === 1820 && mTrim.ligV === 1687 && near(mTrim.maxR, 0.56195, 1e-4) && near(mTrim.maxL, 0.53807, 1e-4) && near(mTrim.clear[0], 0.2, 1e-6) && near(mTrim.clear[1], m0.clear[1], 1e-6) && near(mTrim.clear0, mTrim.clear[0], 1e-9) && mTrim.infoRows['受体削除'] === '1820 点' && mTrim.infoRows['配体削除'] === '1687 点' && mTrim.infoState === 'ok' && mTrim.ligand0.enabled === true && mTrim.ligand0.receptorShare === 0.5 && mTrim.ligand0.fillet === 1.5 && mTrim.ligand1.enabled === false && mTrim.ligand1.receptorShare === 0.5 && mTrim.ligand1.fillet === 1.5 && mTrim.lsum[0].active === true && mTrim.lsum[1].active === false && mTrim.lsum[1].recV === 0 && mTrim.lig1Same && mTrim.diffRec > 0.05 && mTrim.diffL0 > 0.05 && mTrim.diffL1 < 1e-9 && mTrim.title.includes('X77'), JSON.stringify(mTrim).slice(0, 360));
+
+    // switching to ligand 1 shows its own unchecked/default trim and empty info; title/controls follow the selection
+    await p2.evaluate(() => { document.querySelector('#lig-chips button[data-k="1"]').click(); });
+    await sleep(80);
+    const mLig1 = await p2.evaluate(() => {
       const a = window.__asm;
-      return { enabled: a.state.project.fit.trim.enabled, active: a.derived.fit.trim.active, clear: a.derived.fit.ligands.map((l) => l.minClear), info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s, checked: document.getElementById('c-trim').checked };
+      return {
+        selected: a.state.session.selectedLigand, checked: document.getElementById('c-trim').checked,
+        share: document.getElementById('r-trim-share').value, fillet: document.getElementById('r-trim-fillet').value,
+        info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
+        title: document.getElementById('h-trim-title').textContent,
+        ligand0: JSON.parse(JSON.stringify(a.state.project.fit.ligands[0].trim)),
+        ligand1: JSON.parse(JSON.stringify(a.state.project.fit.ligands[1].trim)),
+        topActive: a.derived.fit.trim.active,
+      };
     });
-    check('multi-ligand fit reset clears trim and restores both ligand clearances', mTrimReset.enabled === false && mTrimReset.active === false && mTrimReset.checked === false && near(mTrimReset.clear[0], m0.clear[0], 1e-6) && near(mTrimReset.clear[1], m0.clear[1], 1e-6) && mTrimReset.info === '' && mTrimReset.infoState === 'idle', JSON.stringify(mTrimReset));
+    check('switching to ligand 1 shows per-ligand controls, title and idle info while ligand 0 trim is retained', mLig1.selected === 1 && mLig1.checked === false && mLig1.share === '50' && mLig1.fillet === '1.5' && mLig1.info === '' && mLig1.infoState === 'idle' && mLig1.title.includes('SPH') && !mLig1.title.includes('X77') && mLig1.ligand0.enabled === true && mLig1.ligand0.receptorShare === 0.5 && mLig1.ligand0.fillet === 1.5 && mLig1.ligand1.enabled === false && mLig1.topActive === true, JSON.stringify(mLig1).slice(0, 280));
+
+    // enable ligand 1 with different share/fillet; both ligand settings persist independently
+    await setChk('c-trim', true, p2);
+    await setRange('r-trim-share', 30, p2);
+    await setRange('r-trim-fillet', 2, p2);
+    await sleep(60);
+    const mBoth = await p2.evaluate(() => {
+      const a = window.__asm, base = window.__multiTrimBase;
+      const diff = (cur, old) => { let d = 0; const n = Math.min(cur.length, old.length); for (let i = 0; i < n; i++) d = Math.max(d, Math.abs(cur[i] - old[i])); return d; };
+      return {
+        selected: a.state.session.selectedLigand,
+        ligand0: JSON.parse(JSON.stringify(a.state.project.fit.ligands[0].trim)),
+        ligand1: JSON.parse(JSON.stringify(a.state.project.fit.ligands[1].trim)),
+        active: a.derived.fit.trim.active,
+        lsum: a.derived.fit.trim.ligands.map((l) => ({ active: l.active, receptorShare: l.receptorShare, fillet: l.fillet, recV: l.receptorVertices, ligV: l.ligandVertices })),
+        infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
+        infoState: document.getElementById('trim-info').dataset.s,
+        diffRec: diff(a.exportData('receptor').triangles, base.rec),
+        diffL0: diff(a.exportData('ligand:0').triangles, base.l0),
+        diffL1: diff(a.exportData('ligand:1').triangles, base.l1),
+      };
+    });
+    check('enabling ligand 1 trim with different share/fillet keeps independent per-ligand settings', mBoth.selected === 1 && mBoth.ligand0.enabled === true && mBoth.ligand0.receptorShare === 0.5 && mBoth.ligand0.fillet === 1.5 && mBoth.ligand1.enabled === true && mBoth.ligand1.receptorShare === 0.3 && mBoth.ligand1.fillet === 2 && mBoth.active === true && mBoth.lsum[0].active === true && mBoth.lsum[0].receptorShare === 0.5 && mBoth.lsum[0].fillet === 1.5 && mBoth.lsum[1].active === true && mBoth.lsum[1].receptorShare === 0.3 && mBoth.lsum[1].fillet === 2 && mBoth.lsum[1].recV === 0 && mBoth.lsum[1].ligV === 0 && mBoth.infoRows['受体削除'] === '0 点' && mBoth.infoRows['配体削除'] === '0 点' && mBoth.infoRows['最大削除'] === '0.00 mm' && mBoth.infoState === 'ok' && mBoth.diffRec > 0.05 && mBoth.diffL0 > 0.05 && mBoth.diffL1 < 1e-9, JSON.stringify(mBoth).slice(0, 360));
+
+    // switching back to ligand 0 retains its enabled 50%/1.5 controls and own info
+    await p2.evaluate(() => { document.querySelector('#lig-chips button[data-k="0"]').click(); });
+    await sleep(80);
+    const mBack = await p2.evaluate(() => {
+      const a = window.__asm;
+      return {
+        selected: a.state.session.selectedLigand, checked: document.getElementById('c-trim').checked,
+        share: document.getElementById('r-trim-share').value, fillet: document.getElementById('r-trim-fillet').value,
+        infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
+        infoState: document.getElementById('trim-info').dataset.s,
+        title: document.getElementById('h-trim-title').textContent,
+        ligand1: JSON.parse(JSON.stringify(a.state.project.fit.ligands[1].trim)),
+      };
+    });
+    check('switching back to ligand 0 restores its trim controls/info and keeps ligand 1 settings', mBack.selected === 0 && mBack.checked === true && mBack.share === '50' && mBack.fillet === '1.5' && mBack.infoRows['受体削除'] === '1820 点' && mBack.infoRows['配体削除'] === '1687 点' && mBack.infoRows['最大削除'] === '0.56 mm' && mBack.infoState === 'ok' && mBack.title.includes('X77') && mBack.ligand1.enabled === true && mBack.ligand1.receptorShare === 0.3 && mBack.ligand1.fillet === 2, JSON.stringify(mBack).slice(0, 280));
+
+    await click('b-fit-reset', p2);
+    await sleep(80);
+    const mTrimReset = await p2.evaluate(() => {
+      const a = window.__asm, base = window.__multiTrimBase;
+      const diff = (cur, old) => { let d = 0; const n = Math.min(cur.length, old.length); for (let i = 0; i < n; i++) d = Math.max(d, Math.abs(cur[i] - old[i])); return d; };
+      return {
+        noGlobalTrim: !('trim' in a.state.project.fit), active: a.derived.fit.trim.active,
+        clear: a.derived.fit.ligands.map((l) => l.minClear),
+        trims: a.state.project.fit.ligands.map((l) => ({ ...l.trim })),
+        info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
+        checked: document.getElementById('c-trim').checked, share: document.getElementById('r-trim-share').value, fillet: document.getElementById('r-trim-fillet').value,
+        title: document.getElementById('h-trim-title').textContent,
+        diffRec: diff(a.exportData('receptor').triangles, base.rec),
+        diffL0: diff(a.exportData('ligand:0').triangles, base.l0),
+        diffL1: diff(a.exportData('ligand:1').triangles, base.l1),
+      };
+    });
+    check('multi-ligand fit reset clears all ligand trims and restores both ligand clearances/exports', mTrimReset.noGlobalTrim && mTrimReset.active === false && mTrimReset.checked === false && mTrimReset.share === '50' && mTrimReset.fillet === '1.5' && mTrimReset.trims.every((t) => t.enabled === false && t.receptorShare === 0.5 && t.fillet === 1.5) && near(mTrimReset.clear[0], m0.clear[0], 1e-6) && near(mTrimReset.clear[1], m0.clear[1], 1e-6) && mTrimReset.info === '' && mTrimReset.infoState === 'idle' && mTrimReset.title.includes('X77') && mTrimReset.diffRec < 1e-9 && mTrimReset.diffL0 < 1e-9 && mTrimReset.diffL1 < 1e-9, JSON.stringify(mTrimReset).slice(0, 360));
 
     // multi output table default: receptor + both ligands, no ligands_all row
     await tab('output', p2);

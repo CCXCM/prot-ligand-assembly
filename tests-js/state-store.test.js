@@ -7,14 +7,17 @@ test('state: constants and createInitialState defaults match the contract', () =
   assert.equal(PROJECT_FORMAT, 'asm-project');
   assert.equal(PROJECT_VERSION, 2);
   assert.equal(PROJECT_FILENAME, 'asm-project.json');
-  assert.deepEqual(defaultLigandFit(), { scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] } });
+  assert.deepEqual(defaultLigandFit(), {
+    scale: 1, offset: 0, pose: { t: [0, 0, 0], r: [0, 0, 0] },
+    trim: { enabled: false, receptorShare: 0.5, fillet: 1.5 },
+  });
 
   const s = createInitialState(0);
   assert.deepEqual(s.project.fit, {
     scale: 1.0, target: 0.2, pocketOffset: 0,
-    trim: { enabled: false, receptorShare: 0.5, fillet: 1.5 },
     ligands: [],
   });
+  assert.equal('trim' in s.project.fit, false);
   assert.deepEqual(s.project.split, { enabled: false, az: 0, el: 0, offset: 0, anchor: null });
   assert.deepEqual(s.project.connectors.magnet, { diameter: 5, thickness: 2, holeDepth: 2, holeGap: 0.15, holesEnabled: true });
   assert.deepEqual(s.project.connectors.magnets, []);
@@ -49,9 +52,14 @@ test('state: createInitialState seeds per-ligand arrays with independent objects
   assert.deepEqual(s.view.showLig, [true, true, true]);
   s.project.fit.ligands[0].pose.t[0] = 4;
   s.project.fit.ligands[0].scale = 0.5;
+  s.project.fit.ligands[0].trim.receptorShare = 0.7;
+  s.project.fit.ligands[0].trim.enabled = true;
   assert.equal(s.project.fit.ligands[1].pose.t[0], 0);
   assert.equal(s.project.fit.ligands[1].scale, 1);
+  assert.deepEqual(s.project.fit.ligands[1].trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
   assert.notEqual(s.project.fit.ligands[0].pose, s.project.fit.ligands[1].pose);
+  assert.notEqual(s.project.fit.ligands[0].trim, s.project.fit.ligands[1].trim);
+  assert.equal('trim' in s.project.fit, false);
   const neg = createInitialState(-2);
   assert.deepEqual(neg.project.fit.ligands, []);
   assert.deepEqual(neg.view.showLig, []);

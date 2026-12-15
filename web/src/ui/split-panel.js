@@ -190,15 +190,17 @@ export function createSplitPanel(app, scene) {
       return;
     }
     const fit = state.project.fit;
-    const trim = fit.trim || { enabled: false, receptorShare: 0.5, fillet: 1.5 };
-    const ligandFitKey = (fit.ligands || []).map((st) => [
-      st.scale, st.offset,
-      (st.pose && st.pose.t ? st.pose.t.join(',') : '0,0,0'),
-      (st.pose && st.pose.r ? st.pose.r.join(',') : '0,0,0'),
-    ].join('/')).join(';');
+    const ligandFitKey = (fit.ligands || []).map((st) => {
+      const tr = st.trim || { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+      return [
+        st.scale, st.offset,
+        (st.pose && st.pose.t ? st.pose.t.join(',') : '0,0,0'),
+        (st.pose && st.pose.r ? st.pose.r.join(',') : '0,0,0'),
+        !!tr.enabled, tr.receptorShare, tr.fillet,
+      ].join('/');
+    }).join(';');
     const key = [sp.az, sp.el, sp.offset, sp.anchor ? sp.anchor.join(',') : '',
-      state.session.selectedLigand || 0, fit.scale, fit.pocketOffset,
-      !!trim.enabled, trim.receptorShare, trim.fillet, ligandFitKey].join('|');
+      state.session.selectedLigand || 0, fit.scale, fit.pocketOffset, ligandFitKey].join('|');
     const frags = derived.fragments;
     if (key !== fragKey) {
       fragKey = key;

@@ -8,6 +8,18 @@ import { dowelPlan } from '../domain/connectors/dowel.js';
 import { outputMetadata } from '../domain/manufacturing/outputs.js';
 import { TRIM_DEFAULTS } from '../domain/fit/trim.js';
 
+function trimFields(trim) {
+  const t = trim && typeof trim === 'object' ? trim : TRIM_DEFAULTS;
+  const share = typeof t.receptorShare === 'number' && Number.isFinite(t.receptorShare) ? clamp(t.receptorShare, 0, 1) : TRIM_DEFAULTS.receptorShare;
+  const fillet = typeof t.fillet === 'number' && Number.isFinite(t.fillet) ? clamp(t.fillet, 0, 5) : TRIM_DEFAULTS.fillet;
+  return [!!t.enabled, share, fillet];
+}
+
+function ligandTrimFields(fit) {
+  const list = fit && Array.isArray(fit.ligands) ? fit.ligands : [];
+  return list.map((st) => trimFields(st && st.trim));
+}
+
 // Derived state pipeline with dependency-key caching/invalidation.
 // Heavy geometry (fit/positions/colours, stand plan, dowel plan, magnet checks, half fragments) is
 // recomputed only when its own dependency key changes; view-only changes (showBed, opacity, ...) cost
@@ -40,10 +52,14 @@ export function createDeriver() {
   }
 
   function defaultTrimSummary(state) {
-    const t = (state.project.fit && state.project.fit.trim) || {};
-    const share = typeof t.receptorShare === 'number' && Number.isFinite(t.receptorShare) ? clamp(t.receptorShare, 0, 1) : TRIM_DEFAULTS.receptorShare;
-    const fillet = typeof t.fillet === 'number' && Number.isFinite(t.fillet) ? clamp(t.fillet, 0, 5) : TRIM_DEFAULTS.fillet;
-    return { active: false, receptorShare: share, fillet, receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0 };
+    const list = ligandTrimFields(state.project.fit);
+    return {
+      active: false, receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+      ligands: list.map((f) => ({
+        active: false, receptorShare: f[1], fillet: f[2],
+        receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+      })),
+    };
   }
 
   function emptySplit(state) {
@@ -66,12 +82,10 @@ export function createDeriver() {
     const ligands = runtime.ligands, nLig = ligands.length;
     const selected = clamp(Math.round((state.session && state.session.selectedLigand) || 0), 0, Math.max(0, nLig - 1));
 
-    // ---- fit: heavy pose/position/clearance/colour pass keyed by fit geometry + trim + colorMode
-    const trim = fit.trim || TRIM_DEFAULTS;
+    // ---- fit: heavy pose/position/clearance/colour pass keyed by fit geometry + per-ligand trim + colorMode
     const fk = JSON.stringify([
       generation, fit.scale, fit.target, fit.pocketOffset,
-      fit.ligands.map((st) => [st.scale, st.offset, st.pose.t, st.pose.r]),
-      [!!trim.enabled, trim.receptorShare, trim.fillet],
+      fit.ligands.map((st) => [st.scale, st.offset, st.pose.t, st.pose.r, trimFields(st && st.trim)]),
       state.view ? (state.view.colorMode ?? 'clearance') : 'clearance',
     ]);
     if (fk !== cache.fitKey) {
@@ -147,7 +161,7 @@ export function createDeriver() {
     });
 
     // ---- shape-matched display stand plan (trim changes runtime geometry, so include it in the key)
-    const trimKey = [!!trim.enabled, trim.receptorShare, trim.fillet, fit.target];
+    const trimKey = [fit.target, ligandTrimFields(fit)];
     const standK = generation + '|' + standKey(state, runtime) + '|' + JSON.stringify(trimKey);
     if (standK !== cache.standKey) {
       cache.standKey = standK;
@@ -200,12 +214,10 @@ export function createDeriver() {
   function fragmentKeyOf(state) {
     const fit = state.project.fit, sp = state.project.split;
     const selected = clamp(Math.round((state.session && state.session.selectedLigand) || 0), 0, Math.max(0, runtime && runtime.ligands ? runtime.ligands.length - 1 : 0));
-    const t = fit.trim || TRIM_DEFAULTS;
     return JSON.stringify([
       generation, sp.az, sp.el, sp.offset, sp.anchor, selected,
       fit.scale, fit.target, fit.pocketOffset,
-      fit.ligands.map((st) => [st.scale, st.offset, st.pose.t, st.pose.r]),
-      [!!t.enabled, t.receptorShare, t.fillet],
+      fit.ligands.map((st) => [st.scale, st.offset, st.pose.t, st.pose.r, trimFields(st && st.trim)]),
     ]);
   }
 

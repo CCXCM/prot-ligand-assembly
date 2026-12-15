@@ -38,8 +38,11 @@ export function createFitPanel(app) {
     }
     const trimUpdate = (mut) => updateFit((s) => {
       const fit = s.project.fit;
-      if (!fit.trim) fit.trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
-      mut(fit.trim);
+      const k = Math.round(s.session.selectedLigand || 0);
+      const st = fit.ligands && fit.ligands[k];
+      if (!st) return;
+      if (!st.trim) st.trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+      mut(st.trim);
     });
     $('#c-trim').addEventListener('change', (e) => trimUpdate((t) => { t.enabled = e.target.checked; }));
     $('#r-trim-share').addEventListener('input', (e) => trimUpdate((t) => {
@@ -82,20 +85,21 @@ export function createFitPanel(app) {
       setRange('r-p' + 'xyz'[i], st.pose.t[i], num(st.pose.t[i], 2));
       setRange('r-pr' + 'xyz'[i], st.pose.r[i], num(st.pose.r[i], 0));
     }
-    const trim = fit.trim || { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+    const trim = st.trim || { enabled: false, receptorShare: 0.5, fillet: 1.5 };
     $('#c-trim').checked = !!trim.enabled;
     setRange('r-trim-share', trim.receptorShare * 100, num(trim.receptorShare * 100, 0));
     setRange('r-trim-fillet', trim.fillet, num(trim.fillet, 1));
     const trimInfo = $('#trim-info');
-    const dtrim = derived && derived.fit && derived.fit.trim;
-    if (!runtime || !trim.enabled || !dtrim || !dtrim.active) {
+    const dtrimRoot = derived && derived.fit && derived.fit.trim;
+    const ltrim = dtrimRoot && Array.isArray(dtrimRoot.ligands) ? dtrimRoot.ligands[sel] : null;
+    if (!runtime || !trim.enabled || !ltrim || !ltrim.active) {
       trimInfo.innerHTML = '';
       trimInfo.dataset.s = 'idle';
     } else {
-      const maxMm = Math.max(dtrim.maxReceptorMm || 0, dtrim.maxLigandMm || 0);
+      const maxMm = Math.max(ltrim.maxReceptorMm || 0, ltrim.maxLigandMm || 0);
       renderStats(trimInfo, [
-        ['受体削除', String(dtrim.receptorVertices || 0), '点'],
-        ['配体削除', String(dtrim.ligandVertices || 0), '点'],
+        ['受体削除', String(ltrim.receptorVertices || 0), '点'],
+        ['配体削除', String(ltrim.ligandVertices || 0), '点'],
         ['最大削除', num(maxMm, 2), 'mm'],
       ]);
       trimInfo.dataset.s = 'ok';
@@ -104,6 +108,7 @@ export function createFitPanel(app) {
     const label = runtime ? ligandLabel(runtime.ligands[sel].meta, sel, n) : '配体';
     $('#h-fit-title').textContent = '配合调整 · ' + label;
     $('#h-pose-title').textContent = '配体位姿 · ' + label;
+    $('#h-trim-title').textContent = '局部修形 · ' + label;
     $('#lg-target').textContent = '目标 ' + num(fit.target, 2);
 
     // ligand chips (multi-ligand selection)

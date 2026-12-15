@@ -427,7 +427,7 @@ test('dowel: trim correction feeds SDF half exports, keeps them closed and match
   assert.equal(baseA.info.dowel, true);
   assert.equal(baseA.info.faceDown, false);
 
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
   const rc = app.runtime.trimCorrection;
   assert.ok(rc && rc.values instanceof Float32Array);
   assert.ok(rc.values.some((v) => v > 0.4));
@@ -496,7 +496,7 @@ test('dowel: trim correction feeds SDF half exports, keeps them closed and match
   assert.equal(triAnalyse(mmWith).open, 0);
 
   // disabling trim restores the baseline half geometry and clears the correction field
-  app.store.update(['fit'], (s) => { s.project.fit.trim.enabled = false; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.enabled = false; });
   assert.equal(app.runtime.trimCorrection, null);
   const restored = app.exportData('halfA');
   const restoredAn = triAnalyse(restored.triangles);

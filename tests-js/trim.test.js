@@ -71,14 +71,15 @@ test('trim: disabled fit is bit-identical to legacy and toggling on/off restores
   const baseLigExp = app.exportData('ligand:0').triangles.slice();
   assert.equal(app.runtime.trimCorrection, null);
   assert.equal(trimCorrectionAt(app.runtime, rec.center.x, rec.center.y, rec.center.z), 0);
+  assert.equal('trim' in app.state.project.fit, false);
   assert.deepEqual(app.derived.fit.trim, {
-    active: false, receptorShare: 0.5, fillet: 1.5,
-    receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+    active: false, receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+    ligands: [{ active: false, receptorShare: 0.5, fillet: 1.5, receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0 }],
   });
   assert.ok(near(app.derived.fit.minClear, -0.6793003086776193, 1e-9));
 
   // enable trim: geometry changes, correction field exists and stats/trim summary activate
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
   assert.equal(app.derived.fit.trim.active, true);
   assert.ok(app.runtime.trimCorrection && app.runtime.trimCorrection.values instanceof Float32Array);
   assert.ok(arraysMaxDiff(rec.positions, baseRecPos) > 0.1);
@@ -86,7 +87,7 @@ test('trim: disabled fit is bit-identical to legacy and toggling on/off restores
   assert.ok(app.derived.fit.minClear > -0.6793);
 
   // disable trim: exact legacy pipeline restores positions/normals/colors/stats and exports
-  app.store.update(['fit'], (s) => { s.project.fit.trim.enabled = false; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.enabled = false; });
   assert.equal(app.derived.fit.trim.active, false);
   assert.equal(app.derived.fit.trim.receptorVertices, 0);
   assert.equal(app.derived.fit.trim.ligandVertices, 0);
@@ -112,11 +113,15 @@ test('trim: enabled improves clearance, reports summary stats, keeps counts and 
   const rawRecExp = app.exportData('receptor').triangles.slice();
   const rawLigExp = app.exportData('ligand:0').triangles.slice();
 
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
-  const fit = app.derived.fit, t = fit.trim;
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  const fit = app.derived.fit, t = fit.trim, tl = t.ligands[0];
   assert.equal(t.active, true);
-  assert.equal(t.receptorShare, 0.5);
-  assert.equal(t.fillet, 1.5);
+  assert.equal('receptorShare' in t, false);
+  assert.equal('fillet' in t, false);
+  assert.equal(tl.active, true);
+  assert.equal(tl.receptorShare, 0.5);
+  assert.equal(tl.fillet, 1.5);
+  assert.equal(t.ligands.length, 1);
   assert.equal(t.receptorVertices, 1820);
   assert.equal(t.ligandVertices, 1687);
   assert.ok(near(t.maxReceptorMm, 0.5619529721145529, 1e-5));
@@ -187,8 +192,10 @@ test('trim: receptorShare 0/0.5/1 deforms only the selected side', async () => {
   const rawRecPos = rec.positions.slice(), rawLigPos = L.positions.slice();
 
   // share 0: only ligand is trimmed; receptor correction field exists but is all zero
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0, fillet: 1.5 }; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0, fillet: 1.5 }; });
   let t = app.derived.fit.trim;
+  assert.equal(t.ligands[0].receptorShare, 0);
+  assert.equal(t.ligands[0].active, true);
   assert.equal(t.receptorVertices, 0);
   assert.equal(t.maxReceptorMm, 0);
   assert.equal(t.ligandVertices, 1731);
@@ -204,8 +211,9 @@ test('trim: receptorShare 0/0.5/1 deforms only the selected side', async () => {
   assert.equal(trimCorrectionAt(app.runtime, rec.positions[0], rec.positions[1], rec.positions[2]), 0);
 
   // share 1: only receptor is trimmed; ligand correction is zero and correction field is active
-  app.store.update(['fit'], (s) => { s.project.fit.trim.receptorShare = 1; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.receptorShare = 1; });
   t = app.derived.fit.trim;
+  assert.equal(t.ligands[0].receptorShare, 1);
   assert.equal(t.ligandVertices, 0);
   assert.equal(t.maxLigandMm, 0);
   assert.equal(t.receptorVertices, 1886);
@@ -218,8 +226,9 @@ test('trim: receptorShare 0/0.5/1 deforms only the selected side', async () => {
   assert.ok(t.receptorVertices < rec.n);
 
   // share 0.5: both sides are trimmed
-  app.store.update(['fit'], (s) => { s.project.fit.trim.receptorShare = 0.5; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.receptorShare = 0.5; });
   t = app.derived.fit.trim;
+  assert.equal(t.ligands[0].receptorShare, 0.5);
   assert.equal(t.receptorVertices, 1820);
   assert.equal(t.ligandVertices, 1687);
   assert.ok(t.maxReceptorMm > 0 && t.maxLigandMm > 0);
@@ -231,7 +240,7 @@ test('trim: receptorShare 0/0.5/1 deforms only the selected side', async () => {
 test('trim: fillet 0 vs >0 changes smoothing reach while raw maxima stay anchored', async () => {
   const app = await loadApp('single');
   const rec = app.runtime.receptor, L = app.runtime.ligands[0];
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 0 }; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 0 }; });
   const t0 = app.derived.fit.trim;
   const min0 = app.derived.fit.minClear;
   const contact0 = app.derived.fit.contact, buried0 = app.derived.fit.buried;
@@ -240,7 +249,7 @@ test('trim: fillet 0 vs >0 changes smoothing reach while raw maxima stay anchore
   assert.ok(near(t0.maxReceptorMm, 0.5619529721145529, 1e-5));
   assert.ok(near(t0.maxLigandMm, 0.5391543335562696, 1e-5));
 
-  app.store.update(['fit'], (s) => { s.project.fit.trim.fillet = 1.5; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.fillet = 1.5; });
   const t15 = app.derived.fit.trim;
   const min15 = app.derived.fit.minClear;
   const contact15 = app.derived.fit.contact, buried15 = app.derived.fit.buried;
@@ -274,7 +283,7 @@ test('trim: conservative stats never overclaim true mesh clearance (share 0/0.5/
   ];
   const app = await loadApp('single');
   for (const c of cases) {
-    app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: c.share, fillet: c.fillet }; });
+    app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: c.share, fillet: c.fillet }; });
     const stats = app.derived.fit.minClear;
     const recTris = app.exportData('receptor').triangles;
     const ligTris = app.exportData('ligand:0').triangles;
@@ -298,7 +307,7 @@ test('trim: receptor correction field is grid-aligned, non-negative, zero at sha
   assert.equal(app.runtime.trimCorrection, null);
   assert.equal(trimCorrectionAt(app.runtime, rec.center.x, rec.center.y, rec.center.z), 0);
 
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
   const rc = app.runtime.trimCorrection;
   assert.ok(rc);
   assert.ok(rc.values instanceof Float32Array);
@@ -333,15 +342,15 @@ test('trim: receptor correction field is grid-aligned, non-negative, zero at sha
   assert.equal(trimCorrectionAt(app.runtime, rec.center.x + 300, rec.center.y, rec.center.z), 0);
 
   // share 0 keeps an all-zero field; share 1 is strictly positive; disabling clears the field
-  app.store.update(['fit'], (s) => { s.project.fit.trim.receptorShare = 0; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.receptorShare = 0; });
   const rcZero = app.runtime.trimCorrection;
   assert.ok(rcZero && rcZero.values.every((v) => v === 0));
   assert.equal(trimCorrectionAt(app.runtime, mx, my, mz), 0);
-  app.store.update(['fit'], (s) => { s.project.fit.trim.receptorShare = 1; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.receptorShare = 1; });
   const rcOne = app.runtime.trimCorrection;
   assert.ok(rcOne && rcOne.values.some((v) => v > 0.5));
   assert.ok(trimCorrectionAt(app.runtime, mx, my, mz) > 0);
-  app.store.update(['fit'], (s) => { s.project.fit.trim.enabled = false; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.enabled = false; });
   assert.equal(app.runtime.trimCorrection, null);
   assert.equal(trimCorrectionAt(app.runtime, mx, my, mz), 0);
   void L;
@@ -407,13 +416,25 @@ test('trim: multi-ligand trim only deforms overlapping ligand and keeps per-liga
   const raw1 = app.derived.fit.ligands[1].minClear;
   assert.ok(near(app.derived.fit.ligands[0].minClear, -0.6793003792211547, 1e-6));
   assert.ok(near(raw1, 1.4673894311680737, 1e-6));
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
   const fit = app.derived.fit;
   assert.ok(near(fit.ligands[0].minClear, 0.2, 1e-12));
   assert.ok(near(fit.minClear, 0.2, 1e-12));
   assert.equal(fit.tight, 0);
   assert.ok(near(fit.ligands[1].minClear, raw1, 1e-9));
   assert.ok(arraysEqual(L1.positions, lig1Pos, 0), 'non-interfering ligand stays untouched');
+  assert.equal(fit.trim.ligands.length, 2);
+  assert.equal(fit.trim.ligands[0].active, true);
+  assert.equal(fit.trim.ligands[0].receptorShare, 0.5);
+  assert.equal(fit.trim.ligands[0].fillet, 1.5);
+  assert.equal(fit.trim.ligands[0].receptorVertices, 1820);
+  assert.equal(fit.trim.ligands[0].ligandVertices, 1687);
+  assert.ok(near(fit.trim.ligands[0].maxReceptorMm, 0.5619522548806108, 1e-4));
+  assert.ok(near(fit.trim.ligands[0].maxLigandMm, 0.5380657503260223, 1e-4));
+  assert.deepEqual(fit.trim.ligands[1], {
+    active: false, receptorShare: 0.5, fillet: 1.5,
+    receptorVertices: 0, ligandVertices: 0, maxReceptorMm: 0, maxLigandMm: 0,
+  });
   assert.equal(fit.trim.receptorVertices, 1820);
   assert.equal(fit.trim.ligandVertices, 1687);
   assert.ok(near(fit.trim.maxReceptorMm, 0.5619522548806108, 1e-4));
@@ -424,17 +445,113 @@ test('trim: multi-ligand trim only deforms overlapping ligand and keeps per-liga
   assert.ok(L0.positions.length === L0.n * 3 && L1.positions.length === L1.n * 3);
 });
 
+test('trim: per-ligand trim combines receptor displacement by max and keeps independent settings', async () => {
+  const app = await loadApp('multi');
+  const rec = app.runtime.receptor, L0 = app.runtime.ligands[0], L1 = app.runtime.ligands[1];
+  // move the second ligand slightly (t=[2,0,0] mm) so both ligands interfere with the receptor
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[1].pose.t = [2, 0, 0]; });
+  const rawL0 = L0.positions.slice(), rawL1 = L1.positions.slice();
+  const rawClear0 = app.derived.fit.ligands[0].minClear, rawClear1 = app.derived.fit.ligands[1].minClear;
+  assert.ok(rawClear0 < 0 && rawClear1 < 0);
+  assert.equal(app.derived.fit.trim.active, false);
+  assert.deepEqual(app.derived.fit.trim.ligands.map((l) => l.active), [false, false]);
+
+  // only ligand 1 enabled: ligand 0 stays untouched and contributes no receptor displacement
+  app.store.update(['fit'], (s) => {
+    s.project.fit.ligands[0].trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+    s.project.fit.ligands[1].trim = { enabled: true, receptorShare: 0.8, fillet: 0 };
+  });
+  let fit = app.derived.fit, t = fit.trim;
+  assert.equal(t.active, true);
+  assert.equal(t.ligands[0].active, false);
+  assert.equal(t.ligands[0].receptorShare, 0.5);
+  assert.equal(t.ligands[0].fillet, 1.5);
+  assert.equal(t.ligands[0].receptorVertices, 0);
+  assert.equal(t.ligands[1].active, true);
+  assert.equal(t.ligands[1].receptorShare, 0.8);
+  assert.equal(t.ligands[1].fillet, 0);
+  assert.ok(t.ligands[1].receptorVertices > 0 && t.ligands[1].ligandVertices > 0);
+  assert.ok(arraysEqual(L0.positions, rawL0, 0), 'disabled ligand 0 stays raw');
+  assert.ok(!arraysEqual(L1.positions, rawL1, 1e-4), 'enabled ligand 1 is trimmed');
+  assert.ok(near(fit.ligands[0].minClear, rawClear0, 1e-9));
+  assert.ok(near(fit.ligands[1].minClear, 0.2, 1e-12));
+  const only1 = JSON.parse(JSON.stringify(t));
+  const corr1 = app.runtime.trimCorrection;
+  assert.ok(corr1 && corr1.values.some((v) => v > 0));
+  const sum1 = corr1.values.reduce((s, v) => s + v, 0);
+  const max1 = corr1.values.reduce((m, v) => (v > m ? v : m), 0);
+
+  // only ligand 0 enabled: ligand 1 stays raw; independent fields persist in the summary
+  app.store.update(['fit'], (s) => {
+    s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 };
+    s.project.fit.ligands[1].trim = { enabled: false, receptorShare: 0.8, fillet: 0 };
+  });
+  fit = app.derived.fit; t = fit.trim;
+  assert.equal(t.ligands[0].active, true);
+  assert.equal(t.ligands[1].active, false);
+  assert.equal(t.ligands[1].receptorShare, 0.8);
+  assert.equal(t.ligands[1].fillet, 0);
+  assert.equal(t.ligands[1].receptorVertices, 0);
+  assert.ok(arraysEqual(L1.positions, rawL1, 0), 'disabled ligand 1 stays raw');
+  assert.ok(near(fit.ligands[1].minClear, rawClear1, 1e-9));
+  const only0 = JSON.parse(JSON.stringify(t));
+  const corr0 = app.runtime.trimCorrection;
+  const sum0 = corr0.values.reduce((s, v) => s + v, 0);
+  const max0 = corr0.values.reduce((m, v) => (v > m ? v : m), 0);
+  assert.ok(sum0 > 0 && sum1 > 0);
+
+  // both enabled: receptor contributions combine by per-vertex max, ligand counts add up
+  app.store.update(['fit'], (s) => {
+    s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 };
+    s.project.fit.ligands[1].trim = { enabled: true, receptorShare: 0.8, fillet: 0 };
+  });
+  fit = app.derived.fit; t = fit.trim;
+  assert.equal(t.active, true);
+  assert.equal(t.ligands[0].active, true);
+  assert.equal(t.ligands[1].active, true);
+  assert.equal(t.ligands[0].receptorShare, 0.5);
+  assert.equal(t.ligands[0].fillet, 1.5);
+  assert.equal(t.ligands[1].receptorShare, 0.8);
+  assert.equal(t.ligands[1].fillet, 0);
+  assert.equal(t.ligands[0].receptorVertices, only0.ligands[0].receptorVertices);
+  assert.equal(t.ligands[1].receptorVertices, only1.ligands[1].receptorVertices);
+  assert.ok(t.ligands[1].receptorVertices > 0);
+  assert.equal(t.receptorVertices, t.ligands[0].receptorVertices + t.ligands[1].receptorVertices);
+  assert.equal(t.ligandVertices, t.ligands[0].ligandVertices + t.ligands[1].ligandVertices);
+  assert.ok(near(t.maxReceptorMm, Math.max(t.ligands[0].maxReceptorMm, t.ligands[1].maxReceptorMm), 1e-12));
+  assert.ok(near(t.maxLigandMm, Math.max(t.ligands[0].maxLigandMm, t.ligands[1].maxLigandMm, 0), 1e-12));
+  assert.ok(near(fit.ligands[0].minClear, 0.2, 1e-12));
+  assert.ok(near(fit.ligands[1].minClear, 0.2, 1e-12));
+  assert.equal(fit.tight, 0);
+  const corrBoth = app.runtime.trimCorrection;
+  assert.ok(corrBoth && corrBoth.values.length === corr0.values.length);
+  const sumBoth = corrBoth.values.reduce((s, v) => s + v, 0);
+  const maxBoth = corrBoth.values.reduce((m, v) => (v > m ? v : m), 0);
+  assert.ok(maxBoth >= max0 - 1e-9 && maxBoth >= max1 - 1e-9, 'combined receptor correction is per-vertex max');
+  assert.ok(sumBoth > sum0 - 1e-9 && sumBoth > sum1 - 1e-9, 'combined correction covers both ligands');
+
+  // resetFit clears every ligand trim (not only the selected one)
+  app.actions.resetFit();
+  assert.equal('trim' in app.state.project.fit, false);
+  for (const lf of app.state.project.fit.ligands) {
+    assert.deepEqual(lf.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
+  }
+  assert.equal(app.derived.fit.trim.active, false);
+  assert.deepEqual(app.runtime.trimCorrection, null);
+});
+
 test('trim: resetFit clears trim and solveFit no-ops offsets with capped trim stats', async () => {
   const app = await loadApp('single');
   app.store.update(['fit'], (s) => {
-    s.project.fit.trim = { enabled: true, receptorShare: 0.3, fillet: 2 };
+    s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.3, fillet: 2 };
     s.project.fit.pocketOffset = 0.25;
     s.project.fit.ligands[0].scale = 0.9;
     s.project.fit.ligands[0].pose = { t: [1, 0, 0], r: [0, 0, 10] };
   });
   app.actions.resetFit();
   assert.equal(app.state.project.fit.pocketOffset, 0);
-  assert.deepEqual(app.state.project.fit.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
+  assert.equal('trim' in app.state.project.fit, false);
+  assert.deepEqual(app.state.project.fit.ligands[0].trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
   assert.equal(app.state.project.fit.ligands[0].scale, 1);
   assert.equal(app.state.project.fit.ligands[0].offset, 0);
   assert.deepEqual(app.state.project.fit.ligands[0].pose, { t: [1, 0, 0], r: [0, 0, 10] });
@@ -442,7 +559,7 @@ test('trim: resetFit clears trim and solveFit no-ops offsets with capped trim st
 
   const app2 = await loadApp('single');
   app2.store.update(['fit'], (s) => {
-    s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 };
+    s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 };
     s.project.fit.ligands[0].pose = { t: [1, 0, 0], r: [0, 0, 10] };
   });
   const rawTrimmed = app2.derived.fit.minClear;
@@ -470,13 +587,14 @@ test('trim: resetFit clears trim and solveFit no-ops offsets with capped trim st
   assert.equal(app2.state.project.fit.ligands[0].offset, 0);
   assert.equal(action.pocketOffset, 0);
   assert.equal(action.ligandOffset, 0);
-  assert.equal(app2.state.project.fit.trim.enabled, true);
+  assert.equal(app2.state.project.fit.ligands[0].trim.enabled, true);
   assert.ok(app2.derived.fit.trim.active);
+  assert.ok(app2.derived.fit.trim.ligands[0].active);
   assert.ok(near(app2.derived.fit.minClear, 0.2, 1e-12));
   assert.deepEqual(app2.state.project.fit.ligands[0].pose, { t: [1, 0, 0], r: [0, 0, 10] });
   // solveFit on the raw pocket/lig trim config is also a no-op and preserves the trim settings
   const a3 = await loadApp('single');
-  a3.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  a3.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
   for (const mode of ['pocket', 'lig', 'half']) {
     const p = a3.actions.solveFit(mode);
     assert.ok(p && p.stats && p.stats.trim.active);
@@ -487,13 +605,88 @@ test('trim: resetFit clears trim and solveFit no-ops offsets with capped trim st
     assert.ok(near(p.stats.minClear, 0.2, 1e-12));
     assert.equal(p.stats.tight, 0);
     assert.ok(near(p.stats.contact, 0.8414186710150836, 1e-9));
-    assert.equal(a3.state.project.fit.trim.enabled, true);
-    assert.equal(a3.state.project.fit.trim.receptorShare, 0.5);
-    assert.equal(a3.state.project.fit.trim.fillet, 1.5);
+    assert.equal(a3.state.project.fit.ligands[0].trim.enabled, true);
+    assert.equal(a3.state.project.fit.ligands[0].trim.receptorShare, 0.5);
+    assert.equal(a3.state.project.fit.ligands[0].trim.fillet, 1.5);
   }
 });
 
-test('trim: fragment cache invalidates on pose, scale, offset, trim and target', async () => {
+test('trim: solveFit selects the branch by the selected ligand trim, not other ligands', async () => {
+  const app = await loadApp('multi');
+  // only ligand 1 is trimmed (and it does not interfere): selected ligand 0 must use the normal fit loop
+  app.store.update(['fit'], (s) => {
+    s.project.fit.ligands[0].trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+    s.project.fit.ligands[1].trim = { enabled: true, receptorShare: 0.8, fillet: 0 };
+  });
+  let fit = app.derived.fit;
+  assert.ok(near(fit.ligands[0].minClear, -0.6793003792211547, 1e-6));
+  assert.equal(fit.trim.active, true);
+  assert.equal(fit.trim.ligands[0].active, false);
+  assert.equal(fit.trim.ligands[1].active, true);
+  const p = app.actions.solveFit('half');
+  assert.ok(p);
+  assert.ok(near(p.pocketOffset, 0.4449006461494532, 1e-6));
+  assert.ok(near(p.ligandOffset, 0.4449006461494532, 1e-6));
+  assert.ok(near(p.stats.minClear, 0.20076324062043865, 1e-6));
+  assert.equal(p.stats.tight, 0);
+  assert.ok(near(app.state.project.fit.pocketOffset, 0.4449006461494532, 1e-6));
+  assert.ok(near(app.state.project.fit.ligands[0].offset, 0.4449006461494532, 1e-6));
+  assert.equal(app.state.project.fit.ligands[0].trim.enabled, false);
+  assert.deepEqual(app.state.project.fit.ligands[1].trim, { enabled: true, receptorShare: 0.8, fillet: 0 });
+
+  // now enable the selected ligand's trim as well: capped stats meet the target -> no-op offsets 0/0
+  app.store.update(['fit'], (s) => {
+    s.project.fit.pocketOffset = 0;
+    s.project.fit.ligands[0].offset = 0;
+    s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 };
+  });
+  const p2 = app.actions.solveFit('half');
+  assert.ok(p2);
+  assert.equal(p2.pocketOffset, 0);
+  assert.equal(p2.ligandOffset, 0);
+  assert.ok(near(p2.stats.minClear, 0.2, 1e-12));
+  assert.equal(p2.stats.tight, 0);
+  assert.ok(near(p2.stats.contact, 0.8414186710150836, 1e-9));
+  assert.equal(app.state.project.fit.pocketOffset, 0);
+  assert.equal(app.state.project.fit.ligands[0].offset, 0);
+  assert.deepEqual(app.state.project.fit.ligands[0].trim, { enabled: true, receptorShare: 0.5, fillet: 1.5 });
+  assert.deepEqual(app.state.project.fit.ligands[1].trim, { enabled: true, receptorShare: 0.8, fillet: 0 });
+  fit = app.derived.fit;
+  assert.equal(fit.trim.receptorVertices, 1820);
+  assert.equal(fit.trim.ligandVertices, 1687);
+  assert.equal(fit.trim.ligands[1].receptorVertices, 0);
+});
+
+test('trim: per-ligand trim edits invalidate fragment cache on a multi-ligand model', async () => {
+  const app = await loadApp('multi');
+  app.actions.setSplitPreset(0);
+  let prev = app.ensureFragments();
+  assert.ok(prev.A && prev.B);
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[1].trim = { enabled: true, receptorShare: 0.3, fillet: 2 }; });
+  assert.equal(app.derived.fragments.A, null);
+  assert.equal(app.derived.fragments.B, null);
+  let next = app.ensureFragments();
+  assert.ok(next.A && next.B);
+  assert.notEqual(next.A, prev.A);
+  assert.notEqual(next.B, prev.B);
+  prev = next;
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[1].trim.fillet = 0.5; });
+  assert.equal(app.derived.fragments.A, null);
+  assert.equal(app.derived.fragments.B, null);
+  next = app.ensureFragments();
+  assert.ok(next.A && next.B);
+  assert.notEqual(next.A, prev.A);
+  assert.notEqual(next.B, prev.B);
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  assert.equal(app.derived.fragments.A, null);
+  assert.equal(app.derived.fragments.B, null);
+  const trimmed = app.ensureFragments();
+  assert.ok(trimmed.A && trimmed.B);
+  assert.notEqual(trimmed.A, next.A);
+  assert.notEqual(trimmed.B, next.B);
+});
+
+test('trim: fragment cache invalidates on pose, scale, offset, per-ligand trim and target', async () => {
   const app = await loadApp('single');
   app.actions.setSplitPreset(0);
   let prev = app.ensureFragments();
@@ -502,7 +695,8 @@ test('trim: fragment cache invalidates on pose, scale, offset, trim and target',
     ['pose', (s) => { s.project.fit.ligands[0].pose.t = [0.5, 0, 0]; }],
     ['scale', (s) => { s.project.fit.ligands[0].scale = 0.95; }],
     ['offset', (s) => { s.project.fit.ligands[0].offset = 0.1; }],
-    ['trim', (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; }],
+    ['trim', (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; }],
+    ['trim settings', (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.2, fillet: 0 }; }],
     ['target', (s) => { s.project.fit.target = 0.25; }],
   ];
   for (const [name, mutate] of mutations) {

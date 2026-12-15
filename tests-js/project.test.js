@@ -20,9 +20,8 @@ test('project: buildProjectDocument writes the v2 schema and per-entity magnet d
   st.project.fit.scale = 1.2;
   st.project.fit.target = 0.25;
   st.project.fit.pocketOffset = 0.15;
-  st.project.fit.trim = { enabled: true, receptorShare: 0.35, fillet: 2.2 };
-  st.project.fit.ligands[0] = { scale: 0.9, offset: 0.2, pose: { t: [1, -2, 0.5], r: [0, 10, -20] } };
-  st.project.fit.ligands[1] = { scale: 0.8, offset: 0.1, pose: { t: [0, 1, 0], r: [30, 0, 0] } };
+  st.project.fit.ligands[0] = { scale: 0.9, offset: 0.2, pose: { t: [1, -2, 0.5], r: [0, 10, -20] }, trim: { enabled: true, receptorShare: 0.35, fillet: 2.2 } };
+  st.project.fit.ligands[1] = { scale: 0.8, offset: 0.1, pose: { t: [0, 1, 0], r: [30, 0, 0] }, trim: { enabled: true, receptorShare: 0.6, fillet: 1.8 } };
   st.session.selectedLigand = 1;
   st.project.split.az = 30;
   st.project.split.el = -20;
@@ -66,11 +65,11 @@ test('project: buildProjectDocument writes the v2 schema and per-entity magnet d
   assert.equal(doc.fit.scale_mm_per_angstrom, 1.2);
   assert.equal(doc.fit.target_clearance_mm, 0.25);
   assert.equal(doc.fit.pocket_offset_mm, 0.15);
-  assert.deepEqual(doc.fit.trim, { enabled: true, receptor_share: 0.35, fillet_mm: 2.2 });
+  assert.equal('trim' in doc.fit, false);
   assert.equal(doc.fit.selected, 1);
   assert.deepEqual(doc.fit.ligands, [
-    { name: 'X77', scale: 0.9, offset_mm: 0.2, pose: { translate_mm: [1, -2, 0.5], rotate_deg: [0, 10, -20] } },
-    { name: 'SPH', scale: 0.8, offset_mm: 0.1, pose: { translate_mm: [0, 1, 0], rotate_deg: [30, 0, 0] } },
+    { name: 'X77', scale: 0.9, offset_mm: 0.2, pose: { translate_mm: [1, -2, 0.5], rotate_deg: [0, 10, -20] }, trim: { enabled: true, receptor_share: 0.35, fillet_mm: 2.2 } },
+    { name: 'SPH', scale: 0.8, offset_mm: 0.1, pose: { translate_mm: [0, 1, 0], rotate_deg: [30, 0, 0] }, trim: { enabled: true, receptor_share: 0.6, fillet_mm: 1.8 } },
   ]);
   assert.equal(doc.split.enabled, true);
   assert.ok(nearVec(doc.split.normal, n.toArray().map((v) => +v.toFixed(5)), 1e-6));
@@ -123,9 +122,8 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   st.project.fit.scale = 1.2;
   st.project.fit.target = 0.25;
   st.project.fit.pocketOffset = 0.15;
-  st.project.fit.trim = { enabled: true, receptorShare: 0.35, fillet: 2.2 };
-  st.project.fit.ligands[0] = { scale: 0.9, offset: 0.2, pose: { t: [1, -2, 0.5], r: [0, 10, -20] } };
-  st.project.fit.ligands[1] = { scale: 0.8, offset: 0.1, pose: { t: [0, 1, 0], r: [30, 0, 0] } };
+  st.project.fit.ligands[0] = { scale: 0.9, offset: 0.2, pose: { t: [1, -2, 0.5], r: [0, 10, -20] }, trim: { enabled: true, receptorShare: 0.35, fillet: 2.2 } };
+  st.project.fit.ligands[1] = { scale: 0.8, offset: 0.1, pose: { t: [0, 1, 0], r: [30, 0, 0] }, trim: { enabled: true, receptorShare: 0.6, fillet: 1.8 } };
   st.session.selectedLigand = 1;
   st.project.split.az = 30;
   st.project.split.el = -20;
@@ -187,7 +185,7 @@ test('project: applyProjectDocument round-trips a v2 document and preserves sess
   assert.equal(next.project.fit.scale, 1.2);
   assert.equal(next.project.fit.target, 0.25);
   assert.equal(next.project.fit.pocketOffset, 0.15);
-  assert.deepEqual(next.project.fit.trim, { enabled: true, receptorShare: 0.35, fillet: 2.2 });
+  assert.equal('trim' in next.project.fit, false);
   assert.deepEqual(next.project.fit.ligands, st.project.fit.ligands);
   assert.equal(next.session.selectedLigand, 1);
   assert.equal(next.project.split.enabled, true);
@@ -309,8 +307,8 @@ test('project: apply matches ligand entries by name then by index, clamps fields
   const doc = buildProjectDocument(app.state, app.runtime);
   // reverse ligand entries: name matching must still put them on the right ligands
   doc.fit.ligands = [
-    { name: 'SPH', scale: 0.9, offset_mm: 0.4, pose: { translate_mm: [1, 2, 3], rotate_deg: [10, 20, 30] } },
-    { name: 'X77', scale: 0.8, offset_mm: 0.3, pose: { translate_mm: [-1, 0, 1], rotate_deg: [0, 0, 45] } },
+    { name: 'SPH', scale: 0.9, offset_mm: 0.4, pose: { translate_mm: [1, 2, 3], rotate_deg: [10, 20, 30] }, trim: { enabled: true, receptor_share: 5, fillet_mm: 99 } },
+    { name: 'X77', scale: 0.8, offset_mm: 0.3, pose: { translate_mm: [-1, 0, 1], rotate_deg: [0, 0, 45] }, trim: { enabled: false, receptor_share: -2, fillet_mm: -1 } },
   ];
   doc.fit.selected = 99;
   doc.fit.scale_mm_per_angstrom = 99;
@@ -325,7 +323,6 @@ test('project: apply matches ligand entries by name then by index, clamps fields
   doc.connectors.dowel.offset_u_mm = 99;
   doc.connectors.dowel.offset_v_mm = -99;
   doc.connectors.dowel.axis = 'weird';
-  doc.fit.trim = { enabled: true, receptor_share: 5, fillet_mm: 99 };
   doc.stand.az_deg = 999;
   doc.stand.axis = 'weird';
   doc.stand.platform_frac = 5;
@@ -345,7 +342,9 @@ test('project: apply matches ligand entries by name then by index, clamps fields
   assert.equal(next.project.fit.scale, 2.5);
   assert.equal(next.project.fit.target, 0.05);
   assert.equal(next.project.fit.pocketOffset, 2);
-  assert.deepEqual(next.project.fit.trim, { enabled: true, receptorShare: 1, fillet: 5 });
+  assert.equal('trim' in next.project.fit, false);
+  assert.deepEqual(next.project.fit.ligands[0].trim, { enabled: false, receptorShare: 0, fillet: 0 });
+  assert.deepEqual(next.project.fit.ligands[1].trim, { enabled: true, receptorShare: 1, fillet: 5 });
   assert.equal(next.view.explode, 40);
   assert.equal(next.project.connectors.magnet.diameter, 12);
   assert.equal(next.project.connectors.magnet.holeDepth, 0.5);
@@ -387,6 +386,10 @@ test('project: apply matches ligand entries by name then by index, clamps fields
   assert.equal(next2.project.fit.ligands[0].scale, 0.7);
   assert.equal(next2.project.fit.ligands[0].offset, 0.1);
   assert.equal(next2.project.fit.ligands[1].scale, 0.75);
+  for (const lf of next2.project.fit.ligands) {
+    assert.deepEqual(lf.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
+  }
+  assert.equal('trim' in next2.project.fit, false);
   assert.equal(next2.session.selectedLigand, 0);
   assert.equal(next2.project.manufacturing.printer, 'custom');
 
@@ -403,6 +406,32 @@ test('project: apply matches ligand entries by name then by index, clamps fields
   e({ format: 'asm-project', version: 2, split: null }, /结构无效：split/);
   const empty = (await import('../web/src/app/app.js')).createApp();
   assert.throws(() => applyProjectDocument(empty.state, empty.runtime, doc), /还没有载入模型/);
+});
+
+test('project: legacy v2 top-level fit.trim migrates to entries lacking per-ligand trim', async () => {
+  const app = await loadApp('multi');
+  const doc = buildProjectDocument(app.state, app.runtime);
+  // strip per-ligand trim and use the old global trim shape
+  for (const e of doc.fit.ligands) delete e.trim;
+  doc.fit.trim = { enabled: true, receptor_share: 0.4, fillet_mm: 2.0 };
+  const inherited = applyProjectDocument(app.state, app.runtime, doc);
+  assert.equal('trim' in inherited.project.fit, false);
+  for (const lf of inherited.project.fit.ligands) {
+    assert.deepEqual(lf.trim, { enabled: true, receptorShare: 0.4, fillet: 2.0 });
+  }
+  // a present per-ligand trim wins over the legacy global trim
+  doc.fit.ligands[0].trim = { enabled: true, receptor_share: 0.8, fillet_mm: 1.0 };
+  const mixed = applyProjectDocument(app.state, app.runtime, doc);
+  assert.deepEqual(mixed.project.fit.ligands[0].trim, { enabled: true, receptorShare: 0.8, fillet: 1.0 });
+  assert.deepEqual(mixed.project.fit.ligands[1].trim, { enabled: true, receptorShare: 0.4, fillet: 2.0 });
+  // legacy global clamps share 0..1 and fillet 0..5
+  doc.fit.trim = { enabled: true, receptor_share: 9, fillet_mm: -3 };
+  delete doc.fit.ligands[0].trim;
+  delete doc.fit.ligands[1].trim;
+  const clamped = applyProjectDocument(app.state, app.runtime, doc);
+  for (const lf of clamped.project.fit.ligands) {
+    assert.deepEqual(lf.trim, { enabled: true, receptorShare: 1, fillet: 0 });
+  }
 });
 
 test('project: v2 ligand matching consumes entries for duplicate and unmatched names', async () => {
@@ -541,11 +570,11 @@ test('project: migrateConfigV1 maps post/dowel, stand, holes, printer and magnet
   assert.equal(mig.fit.scale_mm_per_angstrom, 1);
   assert.equal(mig.fit.target_clearance_mm, 0.2);
   assert.equal(mig.fit.pocket_offset_mm, 0.4);
-  assert.deepEqual(mig.fit.trim, { enabled: false, receptor_share: 0.5, fillet_mm: 1.5 });
+  assert.equal('trim' in mig.fit, false);
   assert.equal(mig.fit.selected, 0);
   assert.deepEqual(mig.fit.ligands, [
-    { name: 'X77', scale: 0.9, offset_mm: 0.3, pose: { translate_mm: [1, 0, 0], rotate_deg: [0, 0, 30] } },
-    { name: 'SPH', scale: 1, offset_mm: 0, pose: { translate_mm: [0, 0, 0], rotate_deg: [0, 0, 0] } },
+    { name: 'X77', scale: 0.9, offset_mm: 0.3, pose: { translate_mm: [1, 0, 0], rotate_deg: [0, 0, 30] }, trim: { enabled: false, receptor_share: 0.5, fillet_mm: 1.5 } },
+    { name: 'SPH', scale: 1, offset_mm: 0, pose: { translate_mm: [0, 0, 0], rotate_deg: [0, 0, 0] }, trim: { enabled: false, receptor_share: 0.5, fillet_mm: 1.5 } },
   ]);
   assert.deepEqual(mig.split, { enabled: true, normal: [1, 0, 0], d_mm: 3.0418, explode_mm: 5, show_a: true, show_b: true });
   assert.deepEqual(mig.connectors.magnet, {
@@ -581,7 +610,10 @@ test('project: migrateConfigV1 maps post/dowel, stand, holes, printer and magnet
   const app = await loadApp('multi');
   const next = app.actions.applyProjectDocument(v1);
   assert.equal(next.project.fit.pocketOffset, 0.4);
-  assert.deepEqual(next.project.fit.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
+  assert.equal('trim' in next.project.fit, false);
+  for (const lf of next.project.fit.ligands) {
+    assert.deepEqual(lf.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
+  }
   assert.equal(next.project.fit.ligands[0].scale, 0.9);
   assert.equal(next.project.fit.ligands[0].offset, 0.3);
   assert.deepEqual(next.project.fit.ligands[0].pose.t, [1, 0, 0]);

@@ -59,6 +59,18 @@ function takeV2Entry(list, used, modelName, k) {
   return null;
 }
 
+const DEFAULT_TRIM = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+
+function readTrimDoc(trimDoc, fallback) {
+  const t = trimDoc && typeof trimDoc === 'object' ? trimDoc : null;
+  const base = fallback || DEFAULT_TRIM;
+  return {
+    enabled: t && t.enabled !== undefined ? !!t.enabled : base.enabled,
+    receptorShare: clamp(val(t && t.receptor_share, base.receptorShare), 0, 1),
+    fillet: clamp(val(t && t.fillet_mm, base.fillet), 0, 5),
+  };
+}
+
 function readPose(ps, clampValues) {
   const tm = ps && Array.isArray(ps.translate_mm) ? ps.translate_mm : [];
   const rm = ps && Array.isArray(ps.rotate_deg) ? ps.rotate_deg : [];
@@ -90,6 +102,7 @@ export function migrateConfigV1(cfg, model) {
     migratedLigs.push({
       name, scale: val(e.scale, 1), offset_mm: val(e.offset, 0),
       pose: readPose(e.pose, false),
+      trim: { enabled: false, receptor_share: 0.5, fillet_mm: 1.5 },
     });
   }
   const sp = cfg.split || {};
@@ -133,7 +146,6 @@ export function migrateConfigV1(cfg, model) {
       scale_mm_per_angstrom: val(cfg.scale_mm_per_angstrom, 1),
       target_clearance_mm: val(cfg.target_clearance_mm, 0.2),
       pocket_offset_mm: val(f.pocket_offset_mm, 0),
-      trim: { enabled: false, receptor_share: 0.5, fillet_mm: 1.5 },
       selected,
       ligands: migratedLigs,
     },
@@ -215,16 +227,16 @@ export function buildProjectDocument(state, runtime) {
       scale_mm_per_angstrom: fit.scale,
       target_clearance_mm: fit.target,
       pocket_offset_mm: fit.pocketOffset,
-      trim: {
-        enabled: !!(fit.trim && fit.trim.enabled),
-        receptor_share: fit.trim && isNum(fit.trim.receptorShare) ? fit.trim.receptorShare : 0.5,
-        fillet_mm: fit.trim && isNum(fit.trim.fillet) ? fit.trim.fillet : 1.5,
-      },
       selected,
       ligands: fit.ligands.map((st, k) => ({
         name: model.ligands[k] && model.ligands[k].name != null ? String(model.ligands[k].name) : '',
         scale: st.scale, offset_mm: st.offset,
         pose: { translate_mm: st.pose.t.slice(), rotate_deg: st.pose.r.slice() },
+        trim: {
+          enabled: !!(st.trim && st.trim.enabled),
+          receptor_share: st.trim && isNum(st.trim.receptorShare) ? st.trim.receptorShare : 0.5,
+          fillet_mm: st.trim && isNum(st.trim.fillet) ? st.trim.fillet : 1.5,
+        },
       })),
     },
     split: {
@@ -392,12 +404,10 @@ export function applyProjectDocument(state, runtime, data) {
   fitState.scale = clamp(val(fitDoc.scale_mm_per_angstrom, fitState.scale), 0.3, 2.5);
   fitState.target = clamp(val(fitDoc.target_clearance_mm, fitState.target), 0.05, 0.6);
   fitState.pocketOffset = clamp(val(fitDoc.pocket_offset_mm, 0), 0, 2);
-  const trimDoc = fitDoc.trim && typeof fitDoc.trim === 'object' ? fitDoc.trim : {};
-  fitState.trim = {
-    enabled: !!trimDoc.enabled,
-    receptorShare: clamp(val(trimDoc.receptor_share, fitState.trim.receptorShare), 0, 1),
-    fillet: clamp(val(trimDoc.fillet_mm, fitState.trim.fillet), 0, 5),
-  };
+  // Backward compatibility: old v2 documents stored one global fit.trim; new documents store
+  // trim per ligand. A per-ligand trim object wins over the legacy top-level trim; entries lacking
+  // trim inherit the legacy global trim (or defaults when none was present).
+  const globalTrim = readTrimDoc(fitDoc.trim, DEFAULT_TRIM);
   const list = Array.isArray(fitDoc.ligands) ? fitDoc.ligands : [];
   const usedEntries = new Set();
   for (let k = 0; k < nLig; k++) {
@@ -410,6 +420,8 @@ export function applyProjectDocument(state, runtime, data) {
       const ps = readPose(e.pose, true);
       st.pose.t = ps.translate_mm; st.pose.r = ps.rotate_deg;
     }
+    const hasLigTrim = !!(e && e.trim && typeof e.trim === 'object');
+    st.trim = hasLigTrim ? readTrimDoc(e.trim, DEFAULT_TRIM) : { ...globalTrim };
   }
   next.session.selectedLigand = nLig ? clamp(Math.round(val(fitDoc.selected, 0)), 0, nLig - 1) : 0;
 

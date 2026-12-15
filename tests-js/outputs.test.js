@@ -403,7 +403,7 @@ test('outputs: geometry-derived metadata matches export geometry across frames, 
   const baseRecVol = app.derived.outputs.find((o) => o.id === 'receptor').volume;
   const baseLigVol = app.derived.outputs.find((o) => o.id === 'ligand:0').volume;
   const baseDowelVol = app.derived.outputs.find((o) => o.id === 'halfA').volume;
-  app.store.update(['fit'], (s) => { s.project.fit.trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.5, fillet: 1.5 }; });
   assert.ok(app.runtime.trimCorrection);
   checkMeta('receptor', 1e-6);
   checkMeta('ligand:0', 1e-6);
@@ -418,7 +418,7 @@ test('outputs: geometry-derived metadata matches export geometry across frames, 
   assert.ok(near(directTrim.volume, app.derived.outputs.find((o) => o.id === 'halfA').volume, 1e-9));
 
   // disabling trim restores the baseline metadata (no stale cache leak)
-  app.store.update(['fit'], (s) => { s.project.fit.trim.enabled = false; });
+  app.store.update(['fit'], (s) => { s.project.fit.ligands[0].trim.enabled = false; });
   assert.equal(app.runtime.trimCorrection, null);
   checkMeta('receptor', 1e-6);
   checkMeta('ligand:0', 1e-6);

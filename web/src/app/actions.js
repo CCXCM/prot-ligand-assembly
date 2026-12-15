@@ -104,8 +104,11 @@ export function createActions(app) {
       store.update(['fit'], (s) => {
         const fit = s.project.fit;
         fit.pocketOffset = 0;
-        for (const st of fit.ligands) { st.scale = 1; st.offset = 0; }
-        fit.trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+        for (const st of fit.ligands) {
+          st.scale = 1; st.offset = 0;
+          st.trim = { enabled: false, receptorShare: 0.5, fillet: 1.5 };
+        }
+        delete fit.trim;
       });
     },
 

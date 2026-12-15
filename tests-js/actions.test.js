@@ -15,7 +15,7 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   const st = app.state;
   // dirty every slice / session / view setting
   st.project.fit.pocketOffset = 0.5;
-  st.project.fit.trim = { enabled: true, receptorShare: 0.3, fillet: 2.5 };
+  st.project.fit.ligands[0].trim = { enabled: true, receptorShare: 0.3, fillet: 2.5 };
   st.project.fit.ligands[0].scale = 0.9;
   st.project.fit.ligands[0].offset = 0.2;
   st.project.fit.ligands[0].pose.t = [1, 2, 3];
@@ -53,7 +53,9 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   const next = app.state;
   assert.notEqual(next, st);
   assert.equal(next.project.fit.pocketOffset, 0);
-  assert.deepEqual(next.project.fit.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
+  assert.equal('trim' in next.project.fit, false);
+  assert.equal(next.project.fit.ligands.length, 1);
+  assert.deepEqual(next.project.fit.ligands[0].trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
   assert.equal(next.project.fit.ligands[0].scale, 1);
   assert.equal(next.project.fit.ligands[0].offset, 0);
   assert.deepEqual(next.project.fit.ligands[0].pose.t, [0, 0, 0]);
@@ -100,6 +102,10 @@ test('actions: loadBundle resets the session but keeps the manufacturing prefere
   assert.equal(model2.ligands.length, 2);
   assert.deepEqual(model2.ligands.map((l) => l.name), ['X77', 'SPH']);
   assert.deepEqual(app.state.view.showLig, [true, true]);
+  assert.equal('trim' in app.state.project.fit, false);
+  for (const ligFit of app.state.project.fit.ligands) {
+    assert.deepEqual(ligFit.trim, { enabled: false, receptorShare: 0.5, fillet: 1.5 });
+  }
 });
 
 test('actions: loadBundle rejects invalid bundles without clobbering a loaded model', async () => {
