@@ -237,11 +237,42 @@ body.dragging { cursor: col-resize; user-select: none; }
 .hint[data-s=bad] { color: var(--bad); }
 .hint:empty::before { content: "—"; color: var(--ink-4); }
 #hole-hint:empty::before { content: "孔径按磁铁直径与间隙计算。"; color: var(--ink-4); }
-#dowel-info:empty::before, #stand-info:empty::before { content: "未启用"; color: var(--ink-4); }
-.info-box {
-  padding: 8px 9px; border: 1px dashed var(--line-2); border-radius: var(--r-sm);
-  background: rgba(255, 255, 255, .015); min-height: 34px;
+/* compact statistic tables (dowel / stand / trim summaries) */
+.stat-box {
+  margin-top: 9px; padding: 8px 9px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--panel); display: grid; gap: 6px; min-width: 0;
+  font-size: 11px; line-height: 1.45; color: var(--ink-2);
 }
+.stat-box:empty {
+  min-height: 34px; padding: 8px 9px; place-items: center; text-align: center;
+  border-style: dashed; border-color: var(--line-2); background: rgba(255, 255, 255, .015); color: var(--ink-3);
+}
+#dowel-info:empty::before, #stand-info:empty::before { content: "未启用"; color: var(--ink-4); }
+#trim-info:empty { display: none; }
+.stat-box[data-s=warn] { border-color: var(--amber-dim); }
+.stat-box[data-s=bad] { border-color: rgba(255, 95, 83, .45); }
+.stat-table { margin: 0; padding: 0; display: grid; gap: 0; min-width: 0; }
+.stat-table > div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 4px 0; border-bottom: 1px dashed var(--line); min-width: 0;
+}
+.stat-table > div:first-child { padding-top: 0; }
+.stat-table > div:last-child { padding-bottom: 0; border-bottom: 0; }
+.stat-table dt { flex: none; font-size: 10.5px; color: var(--ink-3); letter-spacing: .03em; }
+.stat-table dd {
+  margin: 0; min-width: 0; text-align: right; color: var(--ink);
+  font: 600 11px/1.35 var(--f-mono); letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.stat-table dd small { margin-left: 0; font: 400 9.5px/1 var(--f-mono); color: var(--ink-3); letter-spacing: 0; }
+.stat-notes { display: grid; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.stat-note {
+  padding: 4px 7px; border-left: 2px solid var(--line-2); border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: rgba(255, 255, 255, .015); font-size: 10.5px; line-height: 1.45; color: var(--ink-3);
+}
+.stat-note[data-s=warn] { color: var(--amber-2); border-left-color: var(--amber); background: var(--amber-soft); }
+.stat-note[data-s=bad] { color: var(--bad); border-left-color: var(--bad); background: rgba(255, 95, 83, .07); }
+.stat-note[data-s=ok] { color: var(--ok); border-left-color: var(--ok); }
 
 /* server-mode import form */
 .asset-drop {
@@ -646,14 +677,7 @@ body.dragging { cursor: col-resize; user-select: none; }
   border: solid #17120a; border-width: 0 2px 2px 0; transform: rotate(42deg);
 }
 .imp-style input[type=checkbox]:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
-.trim-info {
-  margin-top: 9px; padding: 7px 9px; border: 1px dashed var(--line-2); border-radius: var(--r-sm);
-  background: rgba(255, 255, 255, .015); font-size: 11px; line-height: 1.5; color: var(--ink-2);
-}
-.trim-info:empty { display: none; }
-.trim-info[data-s=ok] { color: var(--ok); }
-.trim-info[data-s=warn] { color: var(--amber-2); border-color: var(--amber-dim); }
-.trim-info[data-s=bad] { color: var(--bad); }
+.trim-info { margin-top: 9px; }
 .empty {
   padding: 14px 10px; border: 1px dashed var(--line-2); border-radius: var(--r-sm);
   color: var(--ink-3); font-size: 11.5px; text-align: center; background: rgba(255, 255, 255, .012);

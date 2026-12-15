@@ -471,17 +471,19 @@ try {
       minClear: a.derived.fit.minClear, tight: a.derived.fit.tight, contact: a.derived.fit.contact, buried: a.derived.fit.buried,
       stateEnabled: a.state.project.fit.trim.enabled, maxDiffR, maxDiffL,
       info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
+      infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
+      infoTable: !!document.querySelector('#trim-info .stat-table'),
       vFitText: document.querySelector('#v-fit .v').textContent, vFitState: document.getElementById('v-fit').dataset.s,
       mClear: document.getElementById('m-clear').textContent,
     };
   });
-  check('enabling trim caps the fit at target and shows ok / 可装配', trimOn.active && trimOn.stateEnabled && trimOn.recV === 1820 && trimOn.ligV === 1687 && near(trimOn.maxR, 0.56195, 1e-4) && near(trimOn.maxL, 0.53915, 1e-4) && near(trimOn.minClear, 0.2, 1e-6) && trimOn.tight === 0 && near(trimOn.contact, 0.8414186710150836, 1e-6) && near(trimOn.buried, 0.8801467590705259, 1e-6) && trimOn.maxDiffR > 0.05 && trimOn.maxDiffL > 0.05 && trimOn.info.includes('已削除受体 1820 点') && trimOn.info.includes('配体 1687 点') && trimOn.info.includes('最大 0.56 mm') && trimOn.infoState === 'ok' && trimOn.vFitText === '可装配' && trimOn.vFitState === 'ok' && trimOn.mClear.includes('0.20'), JSON.stringify(trimOn).slice(0, 360));
+  check('enabling trim caps the fit at target and shows ok / 可装配', trimOn.active && trimOn.stateEnabled && trimOn.recV === 1820 && trimOn.ligV === 1687 && near(trimOn.maxR, 0.56195, 1e-4) && near(trimOn.maxL, 0.53915, 1e-4) && near(trimOn.minClear, 0.2, 1e-6) && trimOn.tight === 0 && near(trimOn.contact, 0.8414186710150836, 1e-6) && near(trimOn.buried, 0.8801467590705259, 1e-6) && trimOn.maxDiffR > 0.05 && trimOn.maxDiffL > 0.05 && trimOn.infoTable && trimOn.infoRows['受体削除'] === '1820 点' && trimOn.infoRows['配体削除'] === '1687 点' && trimOn.infoRows['最大削除'] === '0.56 mm' && trimOn.infoState === 'ok' && trimOn.vFitText === '可装配' && trimOn.vFitState === 'ok' && trimOn.mClear.includes('0.20'), JSON.stringify(trimOn).slice(0, 360));
   await setRange('r-trim-share', 0);
-  const trimShare0 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.trim.receptorShare, t: a.derived.fit.trim, minClear: a.derived.fit.minClear, info: document.getElementById('trim-info').textContent }; });
+  const trimShare0 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.trim.receptorShare, t: a.derived.fit.trim, minClear: a.derived.fit.minClear, info: document.getElementById('trim-info').textContent, infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])) }; });
   await setRange('r-trim-share', 100);
-  const trimShare1 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.trim.receptorShare, t: a.derived.fit.trim, minClear: a.derived.fit.minClear, tight: a.derived.fit.tight, info: document.getElementById('trim-info').textContent }; });
+  const trimShare1 = await page.evaluate(() => { const a = window.__asm; return { share: a.state.project.fit.trim.receptorShare, t: a.derived.fit.trim, minClear: a.derived.fit.minClear, tight: a.derived.fit.tight, info: document.getElementById('trim-info').textContent, infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])) }; });
   await setRange('r-trim-share', 50);
-  check('trim share slider 0/100 trims only ligand / only receptor, caps share-0 stats and keeps share-1 conservative', trimShare0.share === 0 && trimShare0.t.receptorVertices === 0 && trimShare0.t.ligandVertices === 1731 && near(trimShare0.minClear, 0.2, 1e-6) && trimShare0.info.includes('已削除受体 0 点') && trimShare1.share === 1 && trimShare1.t.ligandVertices === 0 && trimShare1.t.receptorVertices === 1886 && near(trimShare1.minClear, 0.15919698439827876, 1e-5) && trimShare1.tight > 0 && trimShare1.info.includes('配体 0 点'), JSON.stringify({ s0: trimShare0.t, s0min: trimShare0.minClear, s1: trimShare1.t, s1min: trimShare1.minClear, s1tight: trimShare1.tight }));
+  check('trim share slider 0/100 trims only ligand / only receptor, caps share-0 stats and keeps share-1 conservative', trimShare0.share === 0 && trimShare0.t.receptorVertices === 0 && trimShare0.t.ligandVertices === 1731 && near(trimShare0.minClear, 0.2, 1e-6) && trimShare0.infoRows['受体削除'] === '0 点' && trimShare1.share === 1 && trimShare1.t.ligandVertices === 0 && trimShare1.t.receptorVertices === 1886 && near(trimShare1.minClear, 0.15919698439827876, 1e-5) && trimShare1.tight > 0 && trimShare1.infoRows['配体削除'] === '0 点', JSON.stringify({ s0: trimShare0.t, s0min: trimShare0.minClear, s1: trimShare1.t, s1min: trimShare1.minClear, s1tight: trimShare1.tight }));
   await setRange('r-trim-fillet', 0);
   const trimFil0 = await page.evaluate(() => ({ ...window.__asm.derived.fit.trim }));
   await setRange('r-trim-fillet', 1.5);
@@ -1093,6 +1095,15 @@ try {
     return p ? { lift: p.effLift, stem: p.stemLen, top: p.topMax, size: p.size, vol: p.volume, axis: p.axis, platform: p.platform, pit: p.pit, low: p.lowInside } : null;
   });
   check('stand: the film plan is built', !!st && st.lift > 0 && st.stem >= 1 && st.top >= st.lift - 0.01 && st.size > 0 && st.vol > 0, JSON.stringify(st));
+  const standInfo = await page.evaluate(() => {
+    const el = document.getElementById('stand-info');
+    return {
+      rows: Object.fromEntries(Array.from(el.querySelectorAll('.stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
+      notes: Array.from(el.querySelectorAll('.stat-note')).map((n) => n.textContent),
+      state: el.dataset.s, table: !!el.querySelector('.stat-table'),
+    };
+  });
+  check('stand info is a stats table with size/volume/base/stem/support/lift', standInfo.table && Object.keys(standInfo.rows).join(',') === '尺寸,体积,底座,立柱,支撑面,实际抬升' && standInfo.state === (standInfo.notes.length ? 'warn' : 'ok') && / mm$/.test(standInfo.rows['尺寸']) && / cm³$/.test(standInfo.rows['体积']) && / mm$/.test(standInfo.rows['实际抬升']), JSON.stringify(standInfo).slice(0, 300));
   await tab('output');
   const standPath = (await grab(/^stand_fit_.*\.stl$/, 1, () => click('b-stand')))[0];
   const standTris = readSTL(standPath);
@@ -1132,12 +1143,14 @@ try {
       axis: document.getElementById('s-d-axis').value, ou: document.getElementById('r-d-ou').value, ov: document.getElementById('r-d-ov').value,
       ouMin: document.getElementById('r-d-ou').min, ouMax: document.getElementById('r-d-ou').max,
       info: document.getElementById('dowel-info').textContent, infoState: document.getElementById('dowel-info').dataset.s,
+      infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#dowel-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
+      infoTable: !!document.querySelector('#dowel-info .stat-table'),
       warnings: d.warnings, orientation: d.orientation, planAxis: d.axis, offU: d.offU, offV: d.offV,
       hasPreview: !!m,
       matrixOk: !!(m && mat && Array.from(m.matrix.elements).every((v, k) => Math.abs(v - mat.elements[k]) < 1e-9)),
     };
   });
-  check('dowel controls show orientation/centre and info/preview match the default plan', dowelUi0.az === '0' && dowelUi0.el === '90' && dowelUi0.axis === 'com' && dowelUi0.ou === '0' && dowelUi0.ov === '0' && dowelUi0.ouMin === '-60' && dowelUi0.ouMax === '60' && dowelUi0.orientation && dowelUi0.orientation.az === 0 && dowelUi0.orientation.el === 90 && dowelUi0.planAxis === 'com' && dowelUi0.offU === 0 && dowelUi0.offV === 0 && dowelUi0.info.includes('底板 ⌀44.0 × 3.0 mm') && dowelUi0.info.includes('立柱 ⌀6.0 mm × 深 3.0 mm') && dowelUi0.info.includes('朝向 0° / 90°') && dowelUi0.info.includes('中心 重心 (0.0, 0.0) mm') && dowelUi0.infoState === (dowelUi0.warnings.length ? 'warn' : 'ok') && dowelUi0.hasPreview && dowelUi0.matrixOk, JSON.stringify(dowelUi0).slice(0, 360));
+  check('dowel controls show orientation/centre and info/preview match the default plan', dowelUi0.az === '0' && dowelUi0.el === '90' && dowelUi0.axis === 'com' && dowelUi0.ou === '0' && dowelUi0.ov === '0' && dowelUi0.ouMin === '-60' && dowelUi0.ouMax === '60' && dowelUi0.orientation && dowelUi0.orientation.az === 0 && dowelUi0.orientation.el === 90 && dowelUi0.planAxis === 'com' && dowelUi0.offU === 0 && dowelUi0.offV === 0 && dowelUi0.infoTable && Object.keys(dowelUi0.infoRows).join(',') === '底板,立柱,朝向,中心,柱距,体积' && dowelUi0.infoRows['底板'] === '⌀44.0 × 3.0 mm' && dowelUi0.infoRows['立柱'] === '⌀6.0 × 深 3.0 mm' && dowelUi0.infoRows['朝向'] === '0° / 90°' && dowelUi0.infoRows['中心'] === '重心 (0.0, 0.0) mm' && dowelUi0.infoState === (dowelUi0.warnings.length ? 'warn' : 'ok') && dowelUi0.hasPreview && dowelUi0.matrixOk, JSON.stringify(dowelUi0).slice(0, 360));
   await setRange('r-d-az', 90);
   await setRange('r-d-el', 30);
   await setSelect('s-d-axis', 'mid');
@@ -1152,11 +1165,13 @@ try {
       state: { az: st.az, el: st.el, axis: st.axis, offU: st.offU, offV: st.offV },
       valid: d.valid, orientation: d.orientation, axis: d.axis, offU: d.offU, offV: d.offV,
       info: document.getElementById('dowel-info').textContent, infoState: document.getElementById('dowel-info').dataset.s,
+      infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#dowel-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
+      infoTable: !!document.querySelector('#dowel-info .stat-table'),
       hasPreview: !!m, matrixOk: !!(m && mat && Array.from(m.matrix.elements).every((v, k) => Math.abs(v - mat.elements[k]) < 1e-9)),
       warnLen: (d.warnings || []).length,
     };
   });
-  check('dowel orientation/centre sliders rotate the plan and update preview, info and matrix', dowelUi1.valid === true && dowelUi1.state.az === 90 && dowelUi1.state.el === 30 && dowelUi1.state.axis === 'mid' && dowelUi1.state.offU === 2 && dowelUi1.state.offV === -1 && dowelUi1.orientation.az === 90 && dowelUi1.orientation.el === 30 && dowelUi1.axis === 'mid' && dowelUi1.offU === 2 && dowelUi1.offV === -1 && dowelUi1.info.includes('朝向 90° / 30°') && dowelUi1.info.includes('中心 投影中心 (2.0, -1.0) mm') && dowelUi1.infoState === (dowelUi1.warnLen ? 'warn' : 'ok') && dowelUi1.hasPreview && dowelUi1.matrixOk, JSON.stringify(dowelUi1).slice(0, 360));
+  check('dowel orientation/centre sliders rotate the plan and update preview, info and matrix', dowelUi1.valid === true && dowelUi1.state.az === 90 && dowelUi1.state.el === 30 && dowelUi1.state.axis === 'mid' && dowelUi1.state.offU === 2 && dowelUi1.state.offV === -1 && dowelUi1.orientation.az === 90 && dowelUi1.orientation.el === 30 && dowelUi1.axis === 'mid' && dowelUi1.offU === 2 && dowelUi1.offV === -1 && dowelUi1.infoTable && dowelUi1.infoRows['朝向'] === '90° / 30°' && dowelUi1.infoRows['中心'] === '投影中心 (2.0, -1.0) mm' && dowelUi1.infoState === (dowelUi1.warnLen ? 'warn' : 'ok') && dowelUi1.hasPreview && dowelUi1.matrixOk, JSON.stringify(dowelUi1).slice(0, 360));
   const rotMeta = await metaVsExport(['halfA', 'halfB', 'dowelBase']);
   check('rotated dowel metadata dims match the exported geometry', metaDimsOk(rotMeta) && rotMeta.dowelBase.volume > 0 && rotMeta.halfA.volume > 0 && rotMeta.halfB.volume > 0, JSON.stringify(rotMeta).slice(0, 300));
 
@@ -1211,12 +1226,12 @@ try {
     const row = document.querySelector('#dims-body tr[data-id="dowelBase"]');
     return {
       valid: d.valid, warnings: d.warnings || [], info: document.getElementById('dowel-info').textContent,
-      infoState: document.getElementById('dowel-info').dataset.s, metaWarnings: meta.warnings || [],
+      infoState: document.getElementById('dowel-info').dataset.s, infoNotes: Array.from(document.querySelectorAll('#dowel-info .stat-note[data-s=warn]')).map((n) => n.textContent), metaWarnings: meta.warnings || [],
       rowWarn: row && row.querySelector('td') ? row.querySelector('td').dataset.s : '', title: row ? row.title : '',
       verdict: document.querySelector('#v-out .v').textContent, verdictState: document.querySelector('#v-out').dataset.s,
     };
   });
-  check('dowel warnings appear in info, output row and metadata', dowelWarnUi.valid === true && dowelWarnUi.warnings.length > 0 && dowelWarnUi.infoState === 'warn' && dowelWarnUi.warnings.every((w) => dowelWarnUi.info.includes(w)) && JSON.stringify(dowelWarnUi.metaWarnings) === JSON.stringify(dowelWarnUi.warnings) && dowelWarnUi.rowWarn === 'warn' && dowelWarnUi.warnings.every((w) => dowelWarnUi.title.includes(w)), JSON.stringify(dowelWarnUi).slice(0, 360));
+  check('dowel warnings appear in info, output row and metadata', dowelWarnUi.valid === true && dowelWarnUi.warnings.length > 0 && dowelWarnUi.infoState === 'warn' && dowelWarnUi.infoNotes.length === dowelWarnUi.warnings.length && dowelWarnUi.warnings.every((w) => dowelWarnUi.infoNotes.some((t) => t.includes(w))) && JSON.stringify(dowelWarnUi.metaWarnings) === JSON.stringify(dowelWarnUi.warnings) && dowelWarnUi.rowWarn === 'warn' && dowelWarnUi.warnings.every((w) => dowelWarnUi.title.includes(w)), JSON.stringify(dowelWarnUi).slice(0, 360));
   await tab('connectors');
   await setRange('r-d-ou', 0);
   await setRange('r-d-ov', 0);
@@ -1588,10 +1603,11 @@ try {
         active: a.derived.fit.trim.active, recV: a.derived.fit.trim.receptorVertices, ligV: a.derived.fit.trim.ligandVertices,
         clear: a.derived.fit.ligands.map((l) => l.minClear), clear0: a.derived.fit.minClear,
         info: document.getElementById('trim-info').textContent, infoState: document.getElementById('trim-info').dataset.s,
+        infoRows: Object.fromEntries(Array.from(document.querySelectorAll('#trim-info .stat-table > div')).map((r) => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
         lig1Same: pos1.every((v, i) => v === a.runtime.ligands[1].positions[i]),
       };
     });
-    check('multi-ligand trim deforms only the overlapping ligand and lists combined stats', mTrim.active && mTrim.recV === 1820 && mTrim.ligV === 1687 && near(mTrim.clear[0], 0.2, 1e-6) && near(mTrim.clear[1], m0.clear[1], 1e-6) && near(mTrim.clear0, mTrim.clear[0], 1e-9) && mTrim.info.includes('已削除受体 1820 点') && mTrim.info.includes('配体 1687 点') && mTrim.infoState === 'ok', JSON.stringify(mTrim).slice(0, 320));
+    check('multi-ligand trim deforms only the overlapping ligand and lists combined stats', mTrim.active && mTrim.recV === 1820 && mTrim.ligV === 1687 && near(mTrim.clear[0], 0.2, 1e-6) && near(mTrim.clear[1], m0.clear[1], 1e-6) && near(mTrim.clear0, mTrim.clear[0], 1e-9) && mTrim.infoRows['受体削除'] === '1820 点' && mTrim.infoRows['配体削除'] === '1687 点' && mTrim.infoState === 'ok', JSON.stringify(mTrim).slice(0, 320));
     await click('b-fit-reset', p2);
     await sleep(60);
     const mTrimReset = await p2.evaluate(() => {

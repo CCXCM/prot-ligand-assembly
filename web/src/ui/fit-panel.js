@@ -1,6 +1,6 @@
 // Fit tab: scale/target/pocket, per-ligand fit and pose, solve buttons, ligand chips, readouts and
 // the multi-ligand status table. All numbers come from app.derived.fit and domain helpers.
-import { $, esc, setRange, setText, verdict, fitState, FIT_TEXT } from './dom.js';
+import { $, esc, setRange, setText, verdict, fitState, FIT_TEXT, renderStats } from './dom.js';
 import { num, sgn, clamp } from '../domain/units.js';
 import { ligandLabel, ligandDims } from '../domain/manufacturing/outputs.js';
 
@@ -89,11 +89,15 @@ export function createFitPanel(app) {
     const trimInfo = $('#trim-info');
     const dtrim = derived && derived.fit && derived.fit.trim;
     if (!runtime || !trim.enabled || !dtrim || !dtrim.active) {
-      trimInfo.textContent = '';
+      trimInfo.innerHTML = '';
       trimInfo.dataset.s = 'idle';
     } else {
       const maxMm = Math.max(dtrim.maxReceptorMm || 0, dtrim.maxLigandMm || 0);
-      trimInfo.textContent = '已削除受体 ' + (dtrim.receptorVertices || 0) + ' 点 · 配体 ' + (dtrim.ligandVertices || 0) + ' 点 · 最大 ' + num(maxMm, 2) + ' mm';
+      renderStats(trimInfo, [
+        ['受体削除', String(dtrim.receptorVertices || 0), '点'],
+        ['配体削除', String(dtrim.ligandVertices || 0), '点'],
+        ['最大削除', num(maxMm, 2), 'mm'],
+      ]);
       trimInfo.dataset.s = 'ok';
     }
 

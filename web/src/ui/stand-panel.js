@@ -1,6 +1,6 @@
 // Stand tab: shape-matched display stand settings, dynamic platform slider bounds from the plan,
 // display-orientation bottom view and plan info line.
-import { $, flash, setRange } from './dom.js';
+import { $, flash, setRange, renderStats } from './dom.js';
 import { num, clamp } from '../domain/units.js';
 
 export function createStandPanel(app, scene) {
@@ -91,23 +91,27 @@ export function createStandPanel(app, scene) {
 
     const infoEl = $('#stand-info');
     if (!st.enabled) {
-      infoEl.textContent = '';
+      infoEl.innerHTML = '';
       infoEl.dataset.s = '';
     } else if (!runtime) {
-      infoEl.textContent = '还没有载入模型。';
+      renderStats(infoEl, null, [{ s: 'bad', text: '还没有载入模型。' }]);
       infoEl.dataset.s = 'bad';
     } else if (!plan) {
-      infoEl.textContent = '当前设置无法生成展示支架。';
+      renderStats(infoEl, null, [{ s: 'bad', text: '当前设置无法生成展示支架。' }]);
       infoEl.dataset.s = 'bad';
     } else {
       const warnings = [];
       if (plan.clampedLift) warnings.push('实际抬升已增加以避让底座');
       if (!plan.lowInside) warnings.push('最低点超出支撑面');
-      infoEl.textContent = '支架 ' + num(plan.size, 1) + ' × ' + num(plan.size, 1) + ' × ' + num(plan.topMax, 1) +
-        ' mm，体积 ' + num(plan.volume / 1000, 1) + ' cm³；底座 ⌀' + num(plan.baseR * 2, 1) + ' × ' + num(plan.baseH, 1) +
-        ' mm，立柱 ⌀' + num(plan.stemR * 2, 1) + ' × ' + num(plan.stemLen, 1) + ' mm，支撑面 ⌀' + num(plan.supportR * 2, 1) +
-        ' × ' + num(plan.supportT, 1) + ' mm，实际抬升 ' + num(plan.effLift, 1) + ' mm' +
-        (warnings.length ? '；' + warnings.join('；') : '');
+      const rows = [
+        ['尺寸', num(plan.size, 1) + ' × ' + num(plan.size, 1) + ' × ' + num(plan.topMax, 1), 'mm'],
+        ['体积', num(plan.volume / 1000, 1), 'cm³'],
+        ['底座', '⌀' + num(plan.baseR * 2, 1) + ' × ' + num(plan.baseH, 1), 'mm'],
+        ['立柱', '⌀' + num(plan.stemR * 2, 1) + ' × ' + num(plan.stemLen, 1), 'mm'],
+        ['支撑面', '⌀' + num(plan.supportR * 2, 1) + ' × ' + num(plan.supportT, 1), 'mm'],
+        ['实际抬升', num(plan.effLift, 1), 'mm'],
+      ];
+      renderStats(infoEl, rows, warnings.map((w) => ({ s: 'warn', text: w })));
       infoEl.dataset.s = warnings.length ? 'warn' : 'ok';
     }
   }

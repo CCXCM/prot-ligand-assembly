@@ -45,6 +45,21 @@ export function verdict(id, s, text) {
 }
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Render a compact label/value stat table with optional unit suffix and note rows.
+// rows: [[label, value, unit?], ...]; notes: [{ s?: 'warn'|'bad'|'ok'|'info', text }, ...].
+export function renderStats(el, rows, notes = []) {
+  if (!el) return;
+  const noteHtml = notes.map((n) => '<div class="stat-note" data-s="' + esc(n.s || 'info') + '">' + esc(n.text) + '</div>').join('');
+  if (!rows || !rows.length) { el.innerHTML = noteHtml; return; }
+  let html = '<dl class="stat-table">';
+  for (const [label, value, unit] of rows) {
+    html += '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</dd></div>';
+  }
+  html += '</dl>';
+  if (noteHtml) html += '<div class="stat-notes">' + noteHtml + '</div>';
+  el.innerHTML = html;
+}
 export const fmm = (x) => (isFinite(x) ? num(x, 2) + ' mm' : '—');
 export const dim3 = (d) => d.map((x) => num(x, 1)).join(' × ');
 

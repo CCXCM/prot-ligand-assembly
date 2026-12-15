@@ -1,6 +1,6 @@
 // Connectors tab: magnet defaults, hole settings, pick mode buttons, magnet list (from derived.magnets)
 // and the independent dowel/base connector settings + info line.
-import { $, esc, flash, setRange, verdict, fmm, wallState } from './dom.js';
+import { $, esc, flash, setRange, verdict, fmm, wallState, renderStats } from './dom.js';
 import { num } from '../domain/units.js';
 import { ligandLabel } from '../domain/manufacturing/outputs.js';
 
@@ -222,22 +222,22 @@ export function createConnectorsPanel(app, scene) {
     $('#c-dowel').checked = !!dw.enabled;
     const infoEl = $('#dowel-info');
     if (!dw.enabled) {
-      infoEl.textContent = '';
+      infoEl.innerHTML = '';
       infoEl.dataset.s = '';
     } else if (!runtime) {
-      infoEl.textContent = '还没有载入模型。';
+      renderStats(infoEl, null, [{ s: 'bad', text: '还没有载入模型。' }]);
       infoEl.dataset.s = 'bad';
     } else if (!state.project.split.enabled) {
-      infoEl.textContent = '先在“拆分”页启用拆分以生成立柱底座。';
+      renderStats(infoEl, null, [{ s: 'warn', text: '先在“拆分”页启用拆分以生成立柱底座。' }]);
       infoEl.dataset.s = 'warn';
     } else {
       const plan = app.derived.dowel;
       const info = getDowelInfo();
       if (!plan || !info) {
-        infoEl.textContent = '当前切面无法生成立柱底板。';
+        renderStats(infoEl, null, [{ s: 'bad', text: '当前切面无法生成立柱底板。' }]);
         infoEl.dataset.s = 'bad';
       } else if (info.valid === false || plan.valid === false) {
-        infoEl.textContent = '无法生成立柱底座：' + (info.reason || plan.reason || '当前设置无效');
+        renderStats(infoEl, null, [{ s: 'bad', text: '无法生成立柱底座：' + (info.reason || plan.reason || '当前设置无效') }]);
         infoEl.dataset.s = 'bad';
       } else {
         const warnings = Array.from(new Set([
@@ -246,12 +246,15 @@ export function createConnectorsPanel(app, scene) {
         ]));
         const axisLabel = { com: '重心', mid: '投影中心', low: '最低点' }[axisVal] || '重心';
         const orient = info.orientation || { az: dAz, el: dEl };
-        let text = '底板 ⌀' + num(info.baseR * 2, 1) + ' × ' + num(dw.baseThickness, 1) + ' mm，立柱 ⌀' +
-          num(dw.diameter, 1) + ' mm × 深 ' + num(dw.depth, 1) + ' mm；朝向 ' + num(orient.az, 0) + '° / ' + num(orient.el, 0) +
-          '°，中心 ' + axisLabel + ' (' + num(dOffU, 1) + ', ' + num(dOffV, 1) + ') mm；柱距 ' + num(info.spread, 1) +
-          ' mm，体积 ' + num(info.volume, 2) + ' cm³';
-        if (warnings.length) text += '；' + warnings.join('；');
-        infoEl.textContent = text;
+        const rows = [
+          ['底板', '⌀' + num(info.baseR * 2, 1) + ' × ' + num(dw.baseThickness, 1), 'mm'],
+          ['立柱', '⌀' + num(dw.diameter, 1) + ' × 深 ' + num(dw.depth, 1), 'mm'],
+          ['朝向', num(orient.az, 0) + '° / ' + num(orient.el, 0) + '°', null],
+          ['中心', axisLabel + ' (' + num(dOffU, 1) + ', ' + num(dOffV, 1) + ')', 'mm'],
+          ['柱距', num(info.spread, 1), 'mm'],
+          ['体积', num(info.volume, 2), 'cm³'],
+        ];
+        renderStats(infoEl, rows, warnings.map((w) => ({ s: 'warn', text: w })));
         infoEl.dataset.s = warnings.length ? 'warn' : 'ok';
       }
     }
