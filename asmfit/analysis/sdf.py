@@ -60,7 +60,11 @@ def signed_distance(P, V, F, tree=None, k=8, chunk=4000, progress=None):
         feat = np.where((pos == 1)[:, None], N[vtx], feat)                       # vertex
         ea = np.where(ub <= 0, f1, f0)
         eb = np.where(ub <= 0, f2, np.where(vb <= 0, f2, f1))
-        ei = np.clip(np.searchsorted(ukeys, ea.astype(np.int64) * nV + eb), 0, len(ukeys) - 1)
+        # edge_face_map keys are order-independent (min, max); sorting before lookup avoids
+        # picking an unrelated edge (and its normal) when ea > eb.
+        e_lo = np.minimum(ea, eb)
+        e_hi = np.maximum(ea, eb)
+        ei = np.clip(np.searchsorted(ukeys, e_lo.astype(np.int64) * nV + e_hi), 0, len(ukeys) - 1)
         adj = np.where(ef1[ei] == bf, ef2[ei], ef1[ei])
         pen = edge_weight(bf, ea, eb)[:, None] * fnu[bf] + edge_weight(adj, ea, eb)[:, None] * fnu[adj]
         feat = np.where((pos == 2)[:, None], pen, feat)                         # edge

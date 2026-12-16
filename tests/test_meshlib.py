@@ -90,6 +90,22 @@ def test_signed_distance_matches_brute_force():
     assert (d[np.linalg.norm(P, axis=1) > 2.0] > 0).all()
 
 
+def test_signed_distance_edge_feature_uses_order_independent_key():
+    # Regression: a point whose closest feature is an edge with descending vertex ids in its
+    # face used to look up the wrong edge and flip the pseudo-normal sign. The point is outside
+    # the sphere (|p| > 2), so the signed distance must be positive.
+    V, F = icosphere(radius=2.0, subdiv=2)
+    perm = np.random.default_rng(7).permutation(len(V))
+    Vp = V[perm]
+    Fp = np.argsort(perm)[F]
+    p = np.array([[-2.1901634890826847, -0.6053463001986422, -0.1994870122560817]])
+    d = sdf_module.signed_distance(p, Vp, Fp)[0]
+    A, B, C = Vp[Fp[:, 0]], Vp[Fp[:, 1]], Vp[Fp[:, 2]]
+    Q, _ = ml.closest_on_triangles(p[:, None, :], A[None], B[None], C[None])
+    distance = np.linalg.norm(p[:, None, :] - Q, axis=2).min()
+    assert np.isclose(d, distance, atol=1e-9)
+
+
 def test_sdf_grid_and_decode_are_consistent():
     V, F = icosphere(radius=2.0, subdiv=1)
     origin, h, dims, encoded, decoded = sdf_module.sdf_grid(V, F, h=0.5)
