@@ -47,6 +47,8 @@ async function main() {
 
   const template = await fs.readFile(path.join(ROOT, 'web', 'index.html'), 'utf8');
   const css = await fs.readFile(path.join(ROOT, 'web', 'styles.css'), 'utf8');
+  const logo = await fs.readFile(path.join(ROOT, 'web', 'logo.svg'));
+  const favicon = 'data:image/svg+xml;base64,' + b64(logo);
 
   const faces = [];
   for (const [name, family, weight] of FONTS) {
@@ -71,6 +73,7 @@ async function main() {
   const js = escapeScript(result.outputFiles[0].text);
 
   const parts = [
+    ['__FAVICON__', favicon],
     ['/*__FONTS__*/', faces.join('\n')],
     ['/*__CSS__*/', escapeScript(css)],
     ['/*__APP__*/', js],
